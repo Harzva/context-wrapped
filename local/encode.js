@@ -1,7 +1,7 @@
-// The same 12 bars drive every frame and the locally rendered soundtrack.
+// Both encoding routes use the same chapter plan and audio clock.
 (() => {
   'use strict';
-  const duration = 25.6, fps = 30, frames = Math.round(duration*fps), rate = 48000;
+  const fps = 30, rate = 48000;
   const aac = {codec:'mp4a.40.2', numberOfChannels:2, sampleRate:rate, bitrate:192000, aac:{format:'aac'}};
   const avc = width => ({
     codec:width === 1080 ? 'avc1.4d0028' : 'avc1.42001f', width, height:width*16/9,
@@ -13,7 +13,7 @@
     try { return !!(await Encoder?.isConfigSupported(config))?.supported; }
     catch { return false; }
   }
-  async function score(signal) {
+  async function score(signal,duration) {
     const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
     const context = new Offline(2,Math.round(rate * duration),rate);
     const {level} = await WrappedScore.renderAsync(context,signal);
@@ -53,10 +53,11 @@
     return canvas;
   }
   async function offline(report,author,buffer,config,signal,progress) {
+    const {frames} = WrappedChapters.plan(report);
     const mux = WrappedMP4.create(config.width, config.height, fps, frames, !!buffer);
     if (buffer) await encodeAudio(buffer,mux,signal);
     const canvas = canvasFor(config.width);
-    const draw = WrappedFilm.create(canvas,report,author);
+    const draw = WrappedChapters.create(canvas,report,author);
     let failure;
     const encoder = new VideoEncoder({output:mux.video,error:e=>{failure=e;}});
     try {
@@ -95,8 +96,9 @@
   }
   async function realtime(report,author,buffer,context,type,signal,progress) {
     if (!type || !HTMLCanvasElement.prototype.captureStream) throw new Error('unsupported');
+    const {duration} = WrappedChapters.plan(report);
     const canvas = canvasFor(720);
-    const draw = WrappedFilm.create(canvas,report,author);
+    const draw = WrappedChapters.create(canvas,report,author);
     draw(0);
     const stream = canvas.captureStream(fps);
     let track, recorder, raf, timer, abort, hidden;
@@ -154,6 +156,7 @@
     }
   }
   async function exportFilm(report,author,sound,signal,progress) {
+    const {duration} = WrappedChapters.plan(report);
     const type = recorderType(sound);
     let context;
     // Preserve the activation from the user's click for the real-time route.
@@ -167,7 +170,7 @@
       progress(.01);
       await yieldUI();
       signal.throwIfAborted();
-      const buffer = sound ? await score(signal) : null;
+      const buffer = sound ? await score(signal,duration) : null;
       progress(.05);
       if (!sound || (globalThis.AudioData && await supported(globalThis.AudioEncoder,aac))) {
         const sizes = navigator.deviceMemory && navigator.deviceMemory <= 4 ? [720] : [1080,720];
@@ -188,5 +191,5 @@
       return await realtime(report,author,buffer,context,type,signal,progress);
     } finally { context?.close().catch(()=>{}); }
   }
-  globalThis.WrappedEncoder = Object.freeze({exportFilm,duration});
+  globalThis.WrappedEncoder = Object.freeze({exportFilm});
 })();

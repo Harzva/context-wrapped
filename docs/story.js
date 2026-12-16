@@ -94,23 +94,8 @@
       '仅统计有有效输入的会话。若包含可匹配的 Codex 或 Claude 用量，会累加可核对的计数增量或去重后的消息用量。缺少记录时不推算。');
   }
   function advice(r) {
-    const x = r.insights;
     const host = get('advice-list');
-    const list = [];
-    if (x.nudges >= 3) list.push(['给「继续」加一个终点',fmt(x.nudges)+' 次简短续聊',
-      '下次补上停止条件。例如「继续改到手机上不换行，发我前后对比图」。']);
-    if (r.longest > 20) list.push(['在长对话里留个书签','最长 '+fmt(r.longest)+' 轮',
-      '做完一个阶段，让 AI 写下已定的决定、没解决的问题和下一步。隔天从这里接着做。']);
-    if (x.night>=10 && x.night/r.total>=.18) list.push(['把夜里的收尾交给清单',pct(x.night,r.total)+' 的输入在深夜',
-      '23 点到次日 5 点前有 '+fmt(x.night)+' 条输入。收工前让 AI 列出明早最需要确认的三件事。']);
-    if (x.multiDay>=2) list.push(['把跨日进度写在一起',fmt(x.multiDay)+' 场跨日会话',
-      '每次结束时更新一份进度摘要，写清上次做到了哪、这次还有哪些变化。']);
-    if (x.repeat>=3) list.push(['把常用指令存成模板','同一句话出现 '+fmt(x.repeat)+' 次',
-      '把相同的要求留下来，给目标、输入和交付形式各留一个空位。']);
-    if (r.sessions>=5 && r.depth[0]/r.sessions>.55) list.push(['把验收要求放进第一句',fmt(r.depth[0])+' 场只发了一条消息',
-      '对于希望一次完成的请求，先说用途和读者，再给一个合格结果的例子。']);
-    if (r.longest>=6 && !list.length) list.push(['试试先定一份提纲','单场最多 '+fmt(r.longest)+' 轮',
-      '先把结果拆成几步，逐步核对。下次可以比较，哪些步骤还需要反复说明。']);
+    const list = WrappedChapters.tips(r);
     host.replaceChildren();
     put('advice-note',list.length ? '根据这批记录挑出的建议。输入次数只能说明使用方式，无法衡量工作质量。' : '');
     if (!list.length) host.append(el('p','chart-insight','这批记录暂时不足以判断重复习惯。保留几次完整的多轮讨论，再来看看。'));

@@ -12,8 +12,9 @@
     const html = format === 'html';
     if (html && !kit) return;
     const nonce = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
+    const {notes,signature,byline,theme,short,...statistics} = report;
     const content = html ? WrappedShare.reader(kit,report,false,nonce()) :
-      JSON.stringify(report,(key,v)=>['notes','signature','byline'].includes(key)?undefined:v,2)+'\n';
+      JSON.stringify(statistics,null,2)+'\n';
     const file = new Blob([content], {type:html ? 'text/html;charset=utf-8' : 'application/json'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(file);

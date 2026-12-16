@@ -187,3 +187,19 @@ test('video failure leaves the local report intact and never writes a fake MP4',
     else process.env.CHROME_PATH=before;
   }
 });
+
+test('theme and duration are display choices, isolated from statistics', t=>{
+  const {run,dir,exists}=setup(t);
+  const result=run('--example','--short','--theme','m','--share','year.html','--stats','stats.json');
+  assert.equal(result.status,0);
+  const share=readFileSync(join(dir,'year.html'),'utf8');
+  const report=JSON.parse(share.match(/globalThis\.WrappedExample = (\{[^\n]+\});/)[1]);
+  assert.equal(report.theme,'celadon');
+  assert.equal(report.short,true);
+  const stats=JSON.parse(readFileSync(join(dir,'stats.json'),'utf8'));
+  assert.ok(stats.insights.short>0);
+  assert.ok(!('theme' in stats || 'short' in stats));
+  assert.equal(stats.insights.wordCloud.length,60);
+  assert.notEqual(run('--example','--theme','unrecognized','--out','bad.html').status,0);
+  assert.ok(!exists('bad.html'));
+});

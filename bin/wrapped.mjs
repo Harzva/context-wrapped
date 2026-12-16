@@ -7,6 +7,8 @@ import { createInterface } from 'node:readline';
 import { randomBytes } from 'node:crypto';
 import { reader, viewerKit } from './reader.mjs';
 import { movie } from './video.mjs';
+import '../docs/themes.js';
+import '../docs/chapters.js';
 
 const usage = [
   '用法  node bin/wrapped.mjs --out <新文件.html> [--year YYYY] <文件或目录> ...',
@@ -14,6 +16,7 @@ const usage = [
   '      node bin/wrapped.mjs --offline --out <新文件.html>',
   '--stats 写汇总 JSON，--notes 读自己的智能体撰写的解读 JSON，--name 指定公开昵称。',
   '--video 在本机用 Chrome 导出 MP4，可追加 --silent 关闭配乐。--share 写只读 HTML，不上传。',
+  '--theme 选择 aurora、dusk、swiss、celadon 或 paper。--short 选择精简版。',
   '--example 使用已公开的 Harzva 年报，不能和会话目录混用。',
   '--offline 只打包离线工具与作者年报，不读取会话记录。',
   '仅处理指定的本机记录。目录内递归查找 JSONL、NDJSON、conversations.json 及数字分片、month-YYYY-MM.js。',
@@ -32,10 +35,11 @@ function options(args) {
     if (!arg.startsWith('-')) { config.inputs.push(arg); continue; }
     const key = arg.slice(2);
     if (!arg.startsWith('--') || Object.hasOwn(config,key)) throw new UserError(usage);
-    if (['offline','example','silent'].includes(key)) { config[key]=true; continue; }
+    if (['offline','example','silent','short'].includes(key)) { config[key]=true; continue; }
     const value = args.shift();
     if (!value || value.startsWith('-')) throw new UserError(usage);
     if (key==='year' && /^20\d\d$/.test(value)) config.year=Number(value);
+    else if (key==='theme' && WrappedThemes.find(value)) config.theme=WrappedThemes.find(value).id;
     else if (key==='name' && /^[\p{L}\p{N}_-]{1,18}$/u.test(value) && !unsafe.test(value)) config.name=value;
     else if (Object.hasOwn(extensions,key) && value.toLowerCase().endsWith('.'+extensions[key])) config[key]=value;
     else throw new UserError(usage);
@@ -166,6 +170,8 @@ async function main() {
     if (!report) throw new UserError('指定年份没有可用数据。可选年份为 ' + reports.map(r => r.year).join('、') + '。');
   }
   const stats = args.stats ? JSON.stringify(report,(key,v)=>['notes','signature','byline'].includes(key)?undefined:v,2)+'\n' : null;
+  if (args.theme) report.theme = args.theme;
+  if (args.short) report.short = true;
   if (args.name) report.byline = args.name;
   if (args.notes) report.notes = await readNotes(args.notes);
   const html = args.out || args.video ? standalone(report) : null;
@@ -194,7 +200,8 @@ async function main() {
       throw new UserError(reason + ' 已写出的其他文件仍保留，可单独用 --video 重试。');
     }
     await save(args.video,video);
-    console.log('已在本机生成 '+(args.silent?'无声':'配乐')+' MP4，时长约 26 秒。');
+    const {scenes,duration} = WrappedChapters.plan(report);
+    console.log('已在本机生成 '+(args.silent?'无声':'配乐')+' MP4，'+scenes.length+' 幕，约 '+Math.round(duration)+' 秒。');
   }
   console.log('完成。输出只保存在本机，分享前请检查统计和解读文字。');
 }

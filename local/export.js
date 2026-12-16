@@ -46,7 +46,7 @@
     status.textContent = sound ? '正在本机准备配乐…' : '正在本机准备画面…';
     if (!panel.open) panel.showModal();
     try {
-      WrappedFilm.create(still,report,author)(0);
+      WrappedChapters.create(still,report,author)(0);
       let last = -1, width;
       const update = (value,size,type)=>{
         if (signal.aborted || size === undefined) return;
@@ -61,7 +61,7 @@
       const blob = await WrappedEncoder.exportFilm(report,author,sound,signal,update);
       signal.throwIfAborted();
       const mp4 = blob.type === 'video/mp4', ext = mp4 ? 'mp4':'webm';
-      const name = (author?'Harzva':'context-wrapped')+'-'+report.year+(sound?'':'-silent')+'.'+ext;
+      const name = (author?'Harzva':'context-wrapped')+'-'+report.year+'-'+WrappedThemes.get(report.theme).id+(report.short?'-short':'')+(sound?'':'-silent')+'.'+ext;
       url = URL.createObjectURL(blob);
       preview.src = url;
       preview.hidden = false;

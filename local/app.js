@@ -172,7 +172,7 @@
   window.addEventListener('drop', e => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    if (task || document.querySelector('#poster-preview[open], #film-dialog[open]')) return;
+    if (task || document.querySelector('#poster-preview[open], #film-dialog[open], #chapter-dialog[open]')) return;
     const items = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
     const plain = [...e.dataTransfer.files];
     begin(async signal => {
@@ -182,17 +182,26 @@
       return list;
     });
   });
+  function agentRequest() {
+    const theme=WrappedThemes.get(current.theme);
+    return instruction+' 选用「'+theme.name+'」皮肤（--theme '+theme.id+'）'+(current.short?'和精简版（--short）':'')+'。';
+  }
+  function updateRequest() {
+    if (command) command.textContent = agentRequest();
+  }
+  if (command) document.addEventListener('wrapped-style',updateRequest);
   async function copy() {
-    try { await navigator.clipboard.writeText(instruction); }
+    const request=agentRequest();
+    try { await navigator.clipboard.writeText(request); }
     catch {
       const field = document.createElement('textarea');
-      field.value = instruction;
+      field.value = request;
       (document.querySelector('dialog[open]') || document.body).appendChild(field);
       field.select();
       let ok = false;
       try { ok = document.execCommand('copy'); } catch {}
       field.remove();
-      if (!ok) { window.prompt('复制这段话给你的 AI 助手', instruction); return; }
+      if (!ok) { window.prompt('复制这段话给你的 AI 助手', request); return; }
     }
     const copyButton = document.querySelector?.('[data-action="copy"]');
     if (copyButton) {

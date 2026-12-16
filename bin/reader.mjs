@@ -22,7 +22,7 @@ const sections = source.slice(source.indexOf('<section class="report page-width"
   .replace(/[ \t]+$/gm,'').trimEnd();
 
 const markup = {icon,brand,music,art,sections};
-const common = ['story.js','exhibit.js','score.js','player.js','style.css'];
+const common = ['themes.js','chapters.js','story.js','exhibit.js','score.js','player.js','viewer.js','style.css'];
 export function reader(report=null, landing=false) {
   const kit = report ? {...markup, ...Object.fromEntries([...common,'reader.js'].map(f=>[f,asset(f)]))} : markup;
   return WrappedShare.reader(kit,report,landing,randomBytes(18).toString('base64'));

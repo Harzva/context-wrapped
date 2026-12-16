@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../docs/themes.js';
+import '../docs/chapters.js';
+import '../docs/example.js';
+import '../local/insights.js';
+import '../local/stats.js';
+
+const {plan,layoutCloud,create}=WrappedChapters;
+const author=WrappedExample;
+const full=['cover','phrase','cloud','intent','tools','model','tokens','months','calendar','depth','radar','advice','finale'];
+
+test('the full and short cuts share an integral video and audio clock',()=>{
+  const a=plan(author), b=plan({...author,short:true});
+  assert.deepEqual(a.scenes,full);
+  assert.deepEqual(b.scenes,['cover','phrase','cloud','calendar','depth','finale']);
+  for (const c of [a,b]) {
+    assert.equal(c.frames,c.scenes.length*128);
+    assert.equal(c.duration,c.frames/30);
+    assert.equal(Math.round(48000*c.duration),c.scenes.length*200*1024);
+  }
+  assert.equal(b.duration,25.6);
+  const stats=WrappedStats.build([{ts:new Date(2026,0,1).getTime(),session:1,tool:'Other'}])[0];
+  assert.deepEqual(plan(stats).scenes,['cover','phrase','calendar','depth','finale']);
+  assert.deepEqual(plan({...stats,short:true}).scenes,plan(stats).scenes);
+  const withUsage={...stats,insights:{...stats.insights,models:[{name:'GPT',count:1}],modelSessions:1}};
+  assert.ok(plan(withUsage).scenes.includes('model'));
+  assert.ok(!plan(withUsage).scenes.includes('tokens'));
+  assert.ok(!plan({...author,archive:undefined}).scenes.includes('model'));
+});
+
+test('word and domain counts are per message, bounded and free of prompt excerpts',()=>{
+  const privateMarker='unlisted-project-word';
+  const terms=['优化优化 UI 页面 '+privateMarker+' /private/服务器','优化 UI 界面 页面 '+privateMarker+' /private/服务器',
+    '测试'.repeat(90),'测试'.repeat(90),'look at the build','look at the build',
+    'http://example.invalid/模型 '+privateMarker,'http://example.invalid/模型 '+privateMarker];
+  const messages=terms.map((text,i)=>({signs:{...WrappedInsights.classify(text),template:i===2||i===3?1:0},
+    session:1,tool:'Codex',ts:new Date(2026,5,1,11,0,i).getTime()}));
+  const {wordCloud,radar}=WrappedStats.build(messages)[0].insights;
+  assert.ok(!JSON.stringify(messages).includes(privateMarker));
+  assert.deepEqual(new Map(wordCloud.map(w=>[w.name,w.count])),new Map([['优化',2],['UI',2],['页面',2],['Build',2],['Project',4]]));
+  assert.equal(radar.length,8);
+  assert.equal(radar.find(d=>d.name==='交互设计').count,2);
+  assert.equal(radar.find(d=>d.name==='自动化').count,1);
+  assert.equal(radar.find(d=>d.name==='模型评测').count,0);
+  assert.equal(author.insights.wordCloud.length,60);
+  assert.equal(author.insights.wordCloud.find(w=>w.name==='优化').count,933);
+  assert.ok(author.insights.radar.every(d=>d.count<=author.insights.classified));
+});
+
+function recorder() {
+  const calls=[],stack=[];
+  const state={globalAlpha:1,transform:[]};
+  const context={
+    save(){stack.push({...state});}, restore(){Object.assign(state,stack.pop());},
+    translate(...args){state.transform=[...state.transform,'translate',...args];},
+    scale(...args){state.transform=[...state.transform,'scale',...args];},
+    rotate(n){state.transform=[...state.transform,'rotate',n];},
+    setTransform(...args){state.transform=args;},
+    measureText(word){return {width:[...word].length*parseFloat(state.font.split(' ')[1])};},
+    fillText(...args){calls.push([args,state.transform,state.font,state.textAlign,state.globalAlpha]);},
+    createRadialGradient(){return {addColorStop(){}};},
+    createLinearGradient(){return {addColorStop(){}};}
+  };
+  const ctx=new Proxy(context,{
+    get(target,key){return target[key] ?? state[key] ?? (()=>{});},
+    set(_,key,value){state[key]=value;return true;}
+  });
+  return {ctx,calls,stack,width:720,height:1280,getContext:()=>ctx};
+}
+
+test('cloud packing is deterministic, bounded, and collision-free',()=>{
+  const {ctx}=recorder(), words=author.insights.wordCloud;
+  const placed=layoutCloud(ctx,words);
+  assert.deepEqual(placed,layoutCloud(ctx,words));
+  assert.ok(placed.length>=15);
+  for(const [i,b] of placed.entries()){
+    assert.ok(b.x-b.w/2>=0 && b.x+b.w/2<=592 && b.y-b.h/2>=0 && b.y+b.h/2<=584);
+    for(const a of placed.slice(0,i)) assert.ok(Math.abs(a.x-b.x)*2>=a.w+b.w || Math.abs(a.y-b.y)*2>=a.h+b.h);
+  }
+});
+
+test('five skins keep the same words at the same baselines through beats and cuts',()=>{
+  assert.deepEqual(WrappedThemes.list.map(t=>t.id),['aurora','dusk','swiss','celadon','paper']);
+  assert.equal(WrappedThemes.find('m').name,'东方青绿');
+  assert.equal(WrappedThemes.find('invalid'),undefined);
+  globalThis.ringTraces=()=>()=>{};
+  try {
+    for (const theme of WrappedThemes.list) {
+      const canvas=recorder(),draw=create(canvas,{...author,theme:theme.id},true);
+      for (let i=0;i<full.length;i++) {
+        let first;
+        for (const frame of [0,1,8,15,16,64,99,124,127]) {
+          canvas.calls.length=0;
+          assert.equal(draw((i*128+frame)/30).scene,i);
+          assert.equal(canvas.stack.length,0);
+          assert.ok(canvas.calls.length>4);
+          if (!frame) first=canvas.calls.slice();
+          else assert.deepEqual(canvas.calls,first,theme.id+' '+full[i]+' frame '+frame);
+        }
+      }
+      assert.equal(draw(1000).scene,full.length-1);
+    }
+  } finally { delete globalThis.ringTraces; }
+});

@@ -8,11 +8,10 @@
     canvas.width = 1440;
     canvas.height = 1920;
     const ctx = canvas.getContext('2d');
-    const ink = '#faf6ff', paper = '#21152f';
-    ctx.fillStyle = paper;
-    ctx.fillRect(0, 0, 1440, 1920);
+    const theme = WrappedThemes.get(report.theme);
+    WrappedThemes.paint(ctx,theme,1440,1920);
     const write = (text, x, y, size, strong, max=1272, align='left') => {
-      ctx.fillStyle = size === 216 ? '#eda6e8' : size === 91 ? '#9deaf1' : ink;
+      ctx.fillStyle = size === 216 ? theme.orchid : size === 91 ? theme.aqua : theme.ink;
       ctx.textAlign = align;
       ctx.font = (strong ? '700 ' : '400 ') + size + 'px "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.fillText(text, x, y, max);
@@ -20,7 +19,7 @@
     const fmt = n => n.toLocaleString('zh-CN');
     write('Context Wrapped', 84, 116, 51, true);
     write((demo ? '作者年报   /   ' : 'AI 协作年报   /   ') + report.year, 1356, 112, 38, false, 640, 'right');
-    const svg = window.artSVG(report);
+    const svg = window.artSVG(report,true);
     const image = new Image();
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     await image.decode();
@@ -37,7 +36,7 @@
       write(n, x, 1648, 91, true, 390);
       write(label, x, 1716, 40, false, 390);
     });
-    write('Context Wrapped', 84, 1836, 35, false);
+    write(report.byline || (report.archive ? 'Harzva' : 'Context Wrapped'),84,1836,35,false,715);
     write('按所选会话统计', 1356, 1836, 33, false, 490, 'right');
     return saveBlob(canvas);
   }
@@ -67,7 +66,7 @@
       preview.alt = report.year + ' 年 AI 协作年报，活跃 ' + report.days + ' 天，输入 ' + report.total + ' 次';
       preview.style.cssText = 'display:block;width:100%;height:auto;max-height:55dvh;object-fit:contain;margin:auto';
       const download = document.createElement('a');
-      download.download = 'context-wrapped-' + report.year + (demo ? '-demo' : '') + '.png';
+      download.download = 'context-wrapped-' + report.year + '-' + WrappedThemes.get(report.theme).id + (demo ? '-demo' : '') + '.png';
       download.href = url;
       download.textContent = '保存 PNG 海报';
       download.style.cssText = 'display:block;margin-top:14px;padding:13px;text-align:center;color:Canvas;background:CanvasText;text-decoration:none;border-radius:5px;font-size:16px;font-weight:600';

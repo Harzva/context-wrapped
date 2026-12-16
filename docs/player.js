@@ -16,7 +16,7 @@
   }
   function update(now) {
     frame = 0;
-    if (!moving || !inView || document.hidden || !drawFrame) return;
+    if (document.getElementById('chapter-dialog')?.open || !moving || !inView || document.hidden || !drawFrame) return;
     if (previous === null || now - previous >= 1000/32) {
       const dt = previous === null ? 0 : Math.min((now - previous)/1000, .09);
       previous = now;
@@ -33,7 +33,7 @@
     previous = null;
     if (moving && inView && !document.hidden && drawFrame) frame = requestAnimationFrame(update);
   }
-  function mount(host, trace) {
+  function mount(host, trace, theme) {
     resize?.disconnect();
     visibility?.disconnect();
     const layer = document.createElement('canvas');
@@ -51,7 +51,7 @@
     };
     host.append(layer);
     drawFrame = () => {
-      ctx.clearRect(0,0,900,680);
+      WrappedThemes.paint(ctx,theme,900,680,time,0,beat);
       trace(time,beat,point,end);
     };
     function fit() {
@@ -115,6 +115,6 @@
     buttons();
   });
   window.addEventListener('pageshow', refresh);
-  window.RingPlayer = {mount, silence:()=>{if (audible) music.click();}};
+  window.RingPlayer = {mount, refresh, silence:()=>{if (audible) music.click();}};
   buttons();
 })();

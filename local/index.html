@@ -51,6 +51,10 @@
         <div class="art-wrap" id="artwork" aria-label="按日编码的年度数据艺术图">
           <noscript>请打开浏览器的 JavaScript 功能，以便在本机生成年报。</noscript>
         </div>
+        <div class="look-row">
+          <div class="skin-choices" id="skin-choices" role="group" aria-label="年报皮肤"></div>
+          <button type="button" id="watch-year" aria-haspopup="dialog"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill="currentColor" d="M2 1 13 7 2 13Z"/></svg><span>播放年报</span></button>
+        </div>
         <figcaption class="art-caption">
           <span id="art-note">每天一条刻度，越长表示输入越多</span>
           <button class="text-button media-control" type="button" id="motion-toggle" aria-controls="artwork" aria-pressed="true"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path class="play-symbol" d="M4 1.5 14 8 4 14.5Z" fill="currentColor"/><path class="pause-symbol" d="M5 2v12M11 2v12" stroke-width="3" stroke="currentColor"/></svg><span>暂停动画</span></button>
@@ -84,10 +88,11 @@
       <div class="export-row">
         <button type="button" class="button-primary button-export" data-action="video">一键导出视频 <span aria-hidden="true">↓</span></button>
         <label class="score-option"><input type="checkbox" id="export-music" checked>配背景音乐</label>
+        <label class="score-option"><input type="checkbox" id="short-cut">精简版</label>
         <button class="text-button" type="button" data-action="html" hidden>保存年报 HTML <span aria-hidden="true">↓</span></button>
         <button class="text-button" type="button" data-action="stats">导出统计 JSON <span aria-hidden="true">↓</span></button>
         <button class="text-button" type="button" data-action="poster">预览海报 <span aria-hidden="true">↗</span></button>
-        <span class="file-note">竖屏 9∶16 · 约 26 秒 · 本机生成</span>
+        <span class="file-note">竖屏 9∶16 · 本机生成</span>
       </div>
     </section>
 
@@ -121,6 +126,23 @@
         </div>
       </div>
       <p id="follow-insight" class="annotation"></p>
+    </section>
+
+    <section class="page-width atlas" id="atlas" aria-label="词云与协作画像" hidden>
+      <div id="word-block" hidden>
+        <h3>心智词云</h3>
+        <p class="atlas-note">字越大，提到它的消息越多。点词查看次数。</p>
+        <div id="word-cloud"></div>
+        <p id="word-count" class="chart-insight" aria-live="polite"></p>
+        <details id="term-details"><summary>查看词频明细</summary><ol id="term-list"></ol></details>
+      </div>
+      <div id="radar-block" hidden>
+        <h3>八维协作画像</h3>
+        <p class="atlas-note">一条消息可以涉及多个方向。轴长按最高频次等比缩放。</p>
+        <div id="radar-plot"></div>
+        <p id="radar-note" class="chart-insight"></p>
+      </div>
+      <p class="annotation atlas-method">按预设中英文词表匹配，同一条消息内每个词和方向各计一次，重复的长模板只计一次。词云展示至少出现两次的词，最多收录 60 个。</p>
     </section>
 
     <section class="month-section page-width report-section" aria-labelledby="month-title">
@@ -289,12 +311,14 @@
   <script src="./usage.js"></script>
   <script src="./parser.js"></script>
   <script src="./stats.js"></script>
+  <script src="../docs/themes.js"></script>
+  <script src="../docs/chapters.js"></script>
   <script src="../docs/story.js"></script>
   <script src="../docs/exhibit.js"></script>
   <script src="./poster.js"></script>
   <script src="../docs/score.js"></script>
   <script src="../docs/player.js"></script>
-  <script src="./film.js"></script>
+  <script src="../docs/viewer.js"></script>
   <script src="./mp4.js"></script>
   <script src="./encode.js"></script>
   <script src="./export.js"></script>

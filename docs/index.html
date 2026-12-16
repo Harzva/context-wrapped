@@ -47,12 +47,17 @@
         </div>
         <div class="reader-links">
           <a href="#make">怎么生成？</a>
+          <a href="#atlas">看词云 ↓</a>
           <a href="./share/harzva/">Harzva 的分享页 ↗</a>
         </div>
       </div>
       <figure class="art-figure">
         <div class="art-wrap" id="artwork" aria-label="按日编码的年度数据艺术图">
           <noscript>请打开浏览器的 JavaScript 功能，以便查看这份年报。</noscript>
+        </div>
+        <div class="look-row">
+          <div class="skin-choices" id="skin-choices" role="group" aria-label="年报皮肤"></div>
+          <button type="button" id="watch-year" aria-haspopup="dialog"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill="currentColor" d="M2 1 13 7 2 13Z"/></svg><span>播放年报</span></button>
         </div>
         <figcaption class="art-caption">
           <span id="art-note">每天一条刻度，越长表示输入越多</span>
@@ -108,6 +113,23 @@
         </div>
       </div>
       <p id="follow-insight" class="annotation"></p>
+    </section>
+
+    <section class="page-width atlas" id="atlas" aria-label="词云与协作画像" hidden>
+      <div id="word-block" hidden>
+        <h3>心智词云</h3>
+        <p class="atlas-note">字越大，提到它的消息越多。点词查看次数。</p>
+        <div id="word-cloud"></div>
+        <p id="word-count" class="chart-insight" aria-live="polite"></p>
+        <details id="term-details"><summary>查看词频明细</summary><ol id="term-list"></ol></details>
+      </div>
+      <div id="radar-block" hidden>
+        <h3>八维协作画像</h3>
+        <p class="atlas-note">一条消息可以涉及多个方向。轴长按最高频次等比缩放。</p>
+        <div id="radar-plot"></div>
+        <p id="radar-note" class="chart-insight"></p>
+      </div>
+      <p class="annotation atlas-method">按预设中英文词表匹配，同一条消息内每个词和方向各计一次，重复的长模板只计一次。词云展示至少出现两次的词，最多收录 60 个。</p>
     </section>
 
     <section class="month-section page-width report-section" aria-labelledby="month-title">
@@ -212,10 +234,13 @@
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="./example.js"></script>
+  <script src="./themes.js"></script>
+  <script src="./chapters.js"></script>
   <script src="./story.js"></script>
   <script src="./exhibit.js"></script>
   <script src="./score.js"></script>
   <script src="./player.js"></script>
+  <script src="./viewer.js"></script>
   <script src="./reader.js"></script>
 </body>
 </html>

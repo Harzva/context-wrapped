@@ -9,7 +9,8 @@
     document.querySelector('.hero-actions button').firstChild.textContent = isDemo ? '生成我的年报 ' : '导出音乐视频 ';
     document.querySelector('.hero-actions button').dataset.action = isDemo ? 'import' : 'video';
     get('author-link').hidden = !isDemo;
-    get('export-music').checked = true;
+    get('short-cut').checked = !!report.short;
+    if (!isDemo && !get('export-music').checked) document.querySelector('.hero-actions button').firstChild.textContent='导出无声视频 ';
     document.querySelector('.hero-deck').textContent = isDemo
       ? '从本机对话里，找回这一年常说的话、最投入的那一天。把它们做成一支音乐短片。'
       : year + ' 年，你在 ' + fmt(report.days) + ' 天里，和 AI 展开了 ' + fmt(report.sessions) + ' 场对话，发出了 ' + fmt(report.total) + ' 条消息。';
@@ -90,6 +91,11 @@
     if (e.target.checked) active.signature = suggested.get(active);
     else delete active.signature;
     WrappedStory.quote(active);
+  });
+  get('short-cut').addEventListener('change',e=>{
+    active.short = e.target.checked;
+    WrappedViewer.lengthChanged(active);
+    document.dispatchEvent(new Event('wrapped-style'));
   });
   get('export-music').addEventListener('change',e=>{
     const b = document.querySelector('.hero-actions [data-action="video"]');

@@ -9,7 +9,7 @@ test('the hosted site is reproducible and has no local generator or video assets
   const files=readdirSync(root,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
   assert.deepEqual(files.map(d=>d.name).sort(),[
     '.nojekyll','example.js','exhibit.js','index.html','index.html','player.js',
-    'preview.jpg','reader.js','score.js','story.js','style.css'
+    'preview.jpg','reader.js','score.js','story.js','style.css','themes.js','chapters.js','viewer.js'
   ].sort());
   for (const [path,landing] of [['index.html',true],['share/harzva/index.html',false]]) {
     const code=readFileSync(new URL(path,root),'utf8');

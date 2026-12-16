@@ -2,7 +2,7 @@
   'use strict';
 
   const MONTHS = ['1 月','2 月','3 月','4 月','5 月','6 月','7 月','8 月','9 月','10 月','11 月','12 月'];
-  const MONTH_COLORS = MONTHS.map((_,i) => ['#a54ab2', '#4999ab', '#8054c7'][i % 3]);
+  const MONTH_COLORS = MONTHS.map((_,i) => ['var(--orchid)','var(--aqua)','var(--violet)'][i % 3]);
   const WEEKDAYS = ['周一','周二','周三','周四','周五','周六','周日'];
   const DEPTHS = ['1 轮','2–5 轮','6–20 轮','21+ 轮'];
   const fmt = value => new Intl.NumberFormat('zh-CN').format(Number.isFinite(Number(value)) ? Number(value) : 0);
@@ -18,8 +18,7 @@
     return Array.from({length}, (_, i) => Math.max(0, numeric(source[i])));
   }
 
-  const palette = ['#fa9fe4','#e779dd','#ba85ff','#a796ff','#90caff','#92eff2','#b7f6fb'];
-  function traces(signal) {
+  function traces(signal, palette=WrappedThemes.get().ring) {
     const n = signal.length;
     const points = [];
     for (let i=0; i<n; i+=2) {
@@ -50,7 +49,7 @@
 
   // The outside ticks are calendar days. The inner loops follow a smoothed
   // moving window, preserving broad changes without hiding isolated spikes.
-  function artSVG(report) {
+  function artSVG(report,transparent=false) {
     const daily = normalizeDaily(report);
     const n = daily.length, year = Number(report.year);
     const peak = Math.max(1, ...daily);
@@ -62,14 +61,14 @@
     };
     const start = [0];
     for (let m = 1; m <= 12; m++) start.push((Date.UTC(year,m) - Date.UTC(year,0)) / 86400000);
-    const ink = '#21152f';
+    const theme = WrappedThemes.get(report.theme);
     const out = ['<svg class="annual-art" xmlns="http://www.w3.org/2000/svg" width="900" height="680" viewBox="0 0 900 680" role="img" aria-labelledby="annual-art-title annual-art-desc">',
       '<title id="annual-art-title">' + year + ' 年的协作年轮</title>',
       '<desc id="annual-art-desc">中心是活跃天数。外圈从顶部开始，顺时针每天一条刻度，长度随输入量的平方根增加。内圈表现三周内的活动变化。</desc>',
-      '<rect width="900" height="680" fill="' + ink + '"/>',
+      transparent ? '' : '<rect width="900" height="680" fill="' + theme.bg + '"/>',
       '<g class="still-rings" fill="none" stroke-linejoin="round">'];
     let path = [];
-    traces(signal)(0, 0, (x,y,start) => {
+    traces(signal,theme.ring)(0, 0, (x,y,start) => {
       path.push((start?'M':'L') + x.toFixed(1) + ' ' + y.toFixed(1));
     }, color => {
       out.push('<path d="' + path.join('') + 'Z" stroke="' + color + '" stroke-width="1.45"/>');
@@ -79,18 +78,18 @@
     for (let m = 0; m < 12; m++) {
       for (let i=start[m]; i<start[m+1]; i++) {
         const len = signal[i] * 42;
-        const color = daily[i] ? ['#e897e4','#99e9f2','#ba9eff'][m%3] : '#645576';
+        const color = daily[i] ? [theme.orchid,theme.aqua,theme.violet][m%3] : theme.line;
         out.push('<path d="M' + at(i,259) + 'L' + at(i,262+len) + '" stroke="' + color + '" stroke-width="2.45"/>');
       }
     }
-    out.push('</g><g font-family="Helvetica Neue,Arial,sans-serif" text-anchor="middle" fill="#e0d6ea">');
+    out.push('</g><g font-family="Helvetica Neue,Arial,sans-serif" text-anchor="middle" fill="'+theme.muted+'">');
     for(let m=0;m<12;m++){
       const [x,y]=at((start[m]+start[m+1])/2,314).split(' ');
       out.push('<text x="'+x+'" y="'+y+'" dy="5" font-size="15" letter-spacing="1.8">'+String(m+1).padStart(2,'0')+'</text>');
     }
-    out.push('<text x="450" y="357" fill="#fffbff" font-size="62" font-weight="600" letter-spacing="-3">' + numeric(report.days) + '</text>',
-      '<text x="450" y="384" font-size="11.5" letter-spacing="1.9" fill="#f5c4ec">ACTIVE DAYS</text>',
-      '<text x="450" y="296" font-size="14" letter-spacing="3" fill="#abedf4">' + year + '</text>',
+    out.push('<text x="450" y="357" fill="'+theme.ink+'" font-size="62" font-weight="600" letter-spacing="-3">' + numeric(report.days) + '</text>',
+      '<text x="450" y="384" font-size="11.5" letter-spacing="1.9" fill="'+theme.orchid+'">ACTIVE DAYS</text>',
+      '<text x="450" y="296" font-size="14" letter-spacing="3" fill="'+theme.aqua+'">' + year + '</text>',
       '</g></svg>');
     return out.join('');
   }
@@ -180,11 +179,12 @@
     put('stat-streak', fmt(report.streak));
     put('stat-longest', fmt(report.longest));
     const art = get('artwork');
-    if (art) {
-      art.innerHTML = artSVG(report);
+    WrappedViewer.mount(report,theme=>{
+      art.style.backgroundColor=theme.bg;
+      art.innerHTML = artSVG(report,true);
       const peak = Math.max(1,...report.daily);
-      window.RingPlayer?.mount(art, traces(report.daily.map(n=>Math.sqrt(n/peak))));
-    }
+      window.RingPlayer?.mount(art,traces(report.daily.map(n=>Math.sqrt(n/peak)),theme.ring),theme);
+    });
     put('art-note', '外圈 ' + dailyLength(report) + ' 天，刻度越长表示输入越多');
     drawMonths(report);
     drawHours(report);

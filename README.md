@@ -6,6 +6,14 @@
 
 [![Context Wrapped 的动态年轮与 Harzva 的真实年报](images/preview.png)](https://harzva.online/context-wrapped/)
 
+## 先看几幕
+
+[看心智词云](https://harzva.online/context-wrapped/share/harzva/?theme=dusk&scene=cloud)　·　[看八维画像](https://harzva.online/context-wrapped/share/harzva/?theme=celadon&scene=radar)　·　[看长对话占比](https://harzva.online/context-wrapped/share/harzva/?theme=paper&scene=depth)
+
+[![极光年轮、暮色云海、瑞士撞色、东方青绿、纸艺 Bento，从同一份真实年报选取五幕](images/scenes.png)](https://harzva.online/context-wrapped/share/harzva/?theme=dusk&scene=cloud)
+
+点「播放年报」进入竖屏阅读。打开「目录」跳到任意一幕，用方向键或左右滑动翻页。每幕里的标题、数字和词云固定在原位，年轮、星轨、唱片和图表随节奏变化。公开年报的「复制链接」能把朋友带到当前皮肤和章节。网页按需绘制，无需载入视频。
+
 ## 在哪里做什么
 
 | 你想做的事 | 入口 | 数据去向 |
@@ -20,7 +28,7 @@
 **直接使用浏览器**　下载 [context-wrapped.html](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html)，用新版桌面 Chrome 打开。可以先断网。点「生成我的年报」选择文件或目录，也可拖放。新导入成功后替换本次结果。切换到想看的年份，在年度概览下选择操作。
 
 - **保存年报 HTML** 是只读单文件，包含当年的图表、配乐和已确认的文字。接收者无需安装程序。**导出统计 JSON** 只保留汇总，不含候选原句、昵称或解读。
-- **一键导出视频** 生成约 26 秒的 9∶16 竖屏短片。默认带原创电子配乐《Afterglow》，可取消「配背景音乐」。支持时自动下载 MP4，也可预览后手动保存。系统支持文件分享时会显示「分享视频」。没有自动发布。
+- **一键导出视频** 生成 9∶16 竖屏短片。作者完整版有 13 幕，约 55 秒。勾选「精简版」可得到 6 幕、约 26 秒的短片，也包含词云。个人数据缺少相应记录时会自动跳过有关章节。默认带原创电子配乐《Afterglow》，可取消「配背景音乐」。支持时自动下载 MP4，也可预览后手动保存。系统支持文件分享时会显示「分享视频」。没有自动发布。
 - **预览海报** 可保存 PNG。年轮外圈一天一条刻度，长度对应输入量。内圈随时间起伏。页面的音乐默认关闭，动画和音乐可以分别控制。开启系统减少动态效果时，年轮默认暂停。
 
 **使用自己的智能体**　把这段话交给能在本机运行命令的助手。
@@ -40,7 +48,8 @@ node bin/wrapped.mjs --year 2026 --out reports/year.html \
 文件和目录可以追加多个。默认选择最近有记录的年份。输出项可以单独使用。目标目录须已存在，已有文件不会被覆盖。只需要年报时可以省略 `--video`。只想看看效果时，用已公开的真实数据试跑。
 
 ```sh
-node bin/wrapped.mjs --example --out reports/example.html --video reports/example.mp4
+node bin/wrapped.mjs --example --theme dusk --out reports/example.html --video reports/example.mp4
+node bin/wrapped.mjs --example --theme paper --short --video reports/short.mp4
 ```
 
 ### 从汇总写出个人解读
@@ -62,6 +71,8 @@ node bin/wrapped.mjs --year 2026 --name 小林 --notes reports/notes.json \
 | `--name 昵称`、`--notes notes.json` | 选填。署名和解读显示在年报里。视频自动选取适合竖屏的统计片段 |
 | `--share read-only.html` | 自包含只读分享页，不含导入逻辑、其他年份或视频。不会自行联网发布 |
 | `--video year.mp4`、`--silent` | 导出本机 MP4，加 `--silent` 制作无声版 |
+| `--theme dusk` | 选择皮肤。默认极光年轮 `aurora`，另有暮色云海 `dusk`、瑞士撞色 `swiss`、东方青绿 `celadon`、纸艺 Bento `paper`。网页、海报与视频共用选择 |
+| `--short` | 精简版，最多六幕。年报正文和汇总数据完整保留 |
 | `--offline --out tool.html` | 从源码打包独立工具。只含作者的公开示例，不读本机对话 |
 | `--example` | 用 Harzva 选择公开的汇总生成成品，不能和个人来源混用 |
 
@@ -87,6 +98,8 @@ macOS 文件对话框可以按 ⌘⇧G 输入目录。浏览器逐行读取 JSON
 - 按设备当地时间分年。一条有时间的用户文字记录计一次输入，有输入的自然日计为活跃日。跨年会话按各年输入分别统计。没有记录的日期用零表示，不能据此推断停用。
 - 过滤可识别的工具回执、任务通知与代理委派。ChatGPT 沿当前分支回溯。Codex 优先采用用户事件，合并同一轮或相邻 15 秒内的同文镜像。还会按同源会话、消息标识或时间与内容指纹去重。缺少会话标识时按文件分组。
 - 会话深度分为 1、2–5、6–20、21 次及以上。开场与追问按时间排序。主题、动作和常用词来自固定词表，一条可命中多类。相同的长模板只投一次分类票。词表可能漏掉变体，也会误判。次数无法直接衡量效率、工作时长或成果。
+- 词云按一条消息对同一词最多投一次票，固定词表优先匹配较长的词。剔除链接、行内代码和引用后，展示至少出现两次的前 60 个词，画面选取其中放得下的高频词，点「查看词频明细」可读完整列表。少于三个词时跳过词云。
+- 画像的八个轴表示消息提到了哪些领域。一条可涉及多个方向。最长轴对应提及最多的方向，其余轴按消息数等比缩放。该图不能代表能力评分。两个以上方向有记录时才显示。
 - 只统计能识别的模型家族与有据可查的用量。Codex 采用增量，Claude 按消息去重。不同来源的缓存口径有差别，缺失的记录不推算，不折算费用。
 
 ## 分享和隐私
