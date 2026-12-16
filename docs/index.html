@@ -21,6 +21,7 @@
     <nav class="top-nav" aria-label="主导航">
       <a href="#report">年报</a>
       <a href="https://github.com/Harzva/context-wrapped" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      <button type="button" class="text-button media-control" id="music-toggle" aria-pressed="false"><i aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></i><span>开启音乐</span></button>
       <button type="button" class="text-button nav-import" data-action="import">导入记录</button>
     </nav>
   </header>
@@ -50,8 +51,8 @@
           <noscript>请打开浏览器的 JavaScript 功能，以便在本机生成年报。</noscript>
         </div>
         <figcaption class="art-caption">
-          <span><b>365 天</b>，绕成一张年历</span>
-          <span>每日输入量决定外圈刻度长度</span>
+          <span id="art-note">每天一条刻度，越长表示输入越多</span>
+          <button class="text-button media-control" type="button" id="motion-toggle" aria-controls="artwork" aria-pressed="true"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path class="play-symbol" d="M4 1.5 14 8 4 14.5Z" fill="currentColor"/><path class="pause-symbol" d="M5 2v12M11 2v12" stroke-width="3" stroke="currentColor"/></svg><span>暂停动画</span></button>
         </figcaption>
       </figure>
     </section>
@@ -208,6 +209,8 @@
   <script src="./stats.js"></script>
   <script src="./exhibit.js"></script>
   <script src="./poster.js"></script>
+  <script src="./score.js"></script>
+  <script src="./player.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

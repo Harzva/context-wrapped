@@ -18,6 +18,36 @@
     return Array.from({length}, (_, i) => Math.max(0, numeric(source[i])));
   }
 
+  const palette = ['#fa9fe4','#e779dd','#ba85ff','#a796ff','#90caff','#92eff2','#b7f6fb'];
+  function traces(signal) {
+    const n = signal.length;
+    const points = [];
+    for (let i=0; i<n; i+=2) {
+      const a = Math.PI * 2 * i / n;
+      let sum = 0;
+      for (let k=-10; k<=10; k++) sum += signal[(i+k+n)%n] * (11-Math.abs(k));
+      points.push({a, x: Math.sin(a), y: -Math.cos(a), value: sum/121});
+    }
+    return (time, beat, move, finish) => {
+      for (let j=0; j<68; j++) {
+        const t = j/67, phi = Math.PI * t;
+        const swell = Math.sin(phi);
+        const offset = 87 + 134*t + beat*(2.3+4*swell);
+        const bend = .6 * time - phi*2.1;
+        const curl = phi*1.3 - .39 * time;
+        const twist = time*.27 - phi*.6;
+        const ripple = time*.5 - phi*3;
+        for (let k=0;k<points.length;k++) {
+          const {a, x, y, value} = points[k];
+          const shape = 27*Math.sin(a*3+bend) + 14*Math.cos(a*5+curl) + 9*Math.sin(a*7+twist);
+          const r = Math.min(255, Math.max(74, offset + (14+19*t)*value + swell*shape + 9*Math.cos(a*2+ripple)));
+          move(450+x*r, 340+y*r, k===0);
+        }
+        finish(palette[Math.floor(j * palette.length/68)]);
+      }
+    };
+  }
+
   // The outside ticks are calendar days. The inner loops follow a smoothed
   // moving window, preserving broad changes without hiding isolated spikes.
   function artSVG(report) {
@@ -32,33 +62,19 @@
     };
     const start = [0];
     for (let m = 1; m <= 12; m++) start.push((Date.UTC(year,m) - Date.UTC(year,0)) / 86400000);
-    const wave = signal.map((v, i) => {
-      let sum = 0;
-      for (let k = -10; k <= 10; k++) sum += signal[(i+k+n)%n]*(11-Math.abs(k));
-      return sum / 121;
-    });
     const ink = '#21152f';
     const out = ['<svg class="annual-art" xmlns="http://www.w3.org/2000/svg" width="900" height="680" viewBox="0 0 900 680" role="img" aria-labelledby="annual-art-title annual-art-desc">',
       '<title id="annual-art-title">' + year + ' 年的协作年轮</title>',
       '<desc id="annual-art-desc">中心是活跃天数。外圈从顶部开始，顺时针每天一条刻度，长度随输入量的平方根增加。内圈表现三周内的活动变化。</desc>',
       '<rect width="900" height="680" fill="' + ink + '"/>',
-      '<g fill="none" stroke-linejoin="round">'];
-    const palette = ['#fa9fe4','#e779dd','#ba85ff','#a796ff','#90caff','#92eff2','#b7f6fb'];
-    const rings = 68;
-    for (let j = 0; j < rings; j++) {
-      const t = j / (rings-1);
-      const color = palette[Math.floor(t * (palette.length - 0.01))];
-      const path = [];
-      for (let i = 0; i < n; i+=2) {
-        const a = tau * i / n;
-        const phi = Math.PI * t;
-        const swell = Math.sin(phi);
-        const shape = 27*Math.sin(a*3-phi*2.1) + 14*Math.cos(a*5+phi*1.3) + 9*Math.sin(a*7-phi*.6);
-        const radius = 87 + 134*t + (14+19*t)*wave[i] + swell*shape + 9*Math.cos(a*2-phi*3);
-        path.push((i?'L':'M') + at(i, radius));
-      }
+      '<g class="still-rings" fill="none" stroke-linejoin="round">'];
+    let path = [];
+    traces(signal)(0, 0, (x,y,start) => {
+      path.push((start?'M':'L') + x.toFixed(1) + ' ' + y.toFixed(1));
+    }, color => {
       out.push('<path d="' + path.join('') + 'Z" stroke="' + color + '" stroke-width="1.45"/>');
-    }
+      path = [];
+    });
     out.push('</g><g fill="none" stroke-linecap="round">');
     for (let m = 0; m < 12; m++) {
       for (let i=start[m]; i<start[m+1]; i++) {
@@ -180,9 +196,12 @@
       select.disabled = available.length < 2;
     }
     const art = get('artwork');
-    if (art) art.innerHTML = artSVG(report);
-    const caption = get('artwork')?.nextElementSibling;
-    if (caption) caption.innerHTML = `<span><b>${dailyLength(report)} 天</b>，一圈协作年轮</span><span>外圈每天一条刻度，越长表示输入越多</span>`;
+    if (art) {
+      art.innerHTML = artSVG(report);
+      const peak = Math.max(1,...report.daily);
+      window.RingPlayer?.mount(art, traces(report.daily.map(n=>Math.sqrt(n/peak))));
+    }
+    put('art-note', '外圈 ' + dailyLength(report) + ' 天，刻度越长表示输入越多');
     drawMonths(report);
     drawHours(report);
     drawWeekdays(report);
