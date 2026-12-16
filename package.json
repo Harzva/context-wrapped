@@ -1,0 +1,11 @@
+{
+  "name": "context-wrapped",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first year in review for your AI conversations",
+  "type": "module",
+  "bin": { "context-wrapped": "./bin/wrapped.mjs" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "engines": { "node": ">=22" },
+  "license": "MIT"
+}

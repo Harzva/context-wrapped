@@ -1,0 +1,13 @@
+.DS_Store
+.env*
+node_modules/
+reports/
+*.jsonl
+*.ndjson
+conversations*.json
+month-*.js
+*.zip
+*.html
+!docs/index.html
+*.png
+!images/*.png

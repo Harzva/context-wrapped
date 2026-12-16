@@ -1,0 +1,133 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const cli = fileURLToPath(new URL('../bin/wrapped.mjs', import.meta.url));
+const privateMarker = 'synthetic-DO-NOT-EXPORT';
+const user = (time, sessionId = privateMarker) => ({
+  role: 'user', timestamp: time, sessionId, content: privateMarker + '</script>'
+});
+
+function setup(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'wrapped-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  function run(...args) {
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, TZ: 'UTC' }
+    });
+    assert.ifError(result.error);
+    assert.ok(!result.stdout.includes(privateMarker) && !result.stderr.includes(privateMarker));
+    assert.ok(!result.stdout.includes(dir) && !result.stderr.includes(dir));
+    return result;
+  }
+  return {
+    run, dir, exists: file => existsSync(join(dir, file)),
+    write: (file, data) => writeFileSync(join(dir, file), typeof data === 'string' ? data : JSON.stringify(data))
+  };
+}
+
+function inspect(dir, name, offline = false) {
+  const path = join(dir, name);
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
+  const text = readFileSync(path, 'utf8');
+  assert.ok(!text.includes(privateMarker) && !text.includes(dir));
+  assert.doesNotMatch(text, /<script\b[^>]*\bsrc=|<link\b[^>]*rel=["']stylesheet["']/i);
+  assert.match(text, /connect-src 'none'/i);
+  const nonce = text.match(/script-src 'nonce-([^']+)'/)?.[1];
+  assert.ok(nonce);
+  const scripts = [...text.matchAll(/<script\b([^>]*)>/gi)];
+  assert.ok(scripts.length >= (offline ? 4 : 5));
+  for (const script of scripts) assert.ok(script[1].includes('nonce="' + nonce + '"'));
+  if (offline) {
+    assert.doesNotMatch(text, /window\.CW_REPORTS\s*=/);
+    assert.match(text, /WrappedStats\.demo\(\)/);
+    return;
+  }
+  const data = JSON.parse(text.match(/window\.CW_REPORTS=(\[[^\n]*\]);<\/script>/)[1]);
+  assert.equal(data.length, 1);
+  assert.deepEqual(Object.keys(data[0]).sort(),
+    ['daily', 'days', 'depth', 'hours', 'longest', 'months', 'sessions', 'streak', 'tools', 'total', 'weekdays', 'year']);
+  return data[0];
+}
+
+test('offline package never embeds a report and refuses any data source or year', t => {
+  const { run, dir, write, exists } = setup(t);
+  write('history.jsonl', user('2026-01-01T00:00:00Z'));
+  for (const args of [['history.jsonl'], ['--year', '2026'], ['--', 'history.jsonl']]) {
+    assert.notEqual(run('--offline', '--out', 'offline.html', ...args).status, 0);
+    assert.equal(exists('offline.html'), false);
+  }
+  const result = run('--offline', '--out', 'offline.html');
+  assert.equal(result.status, 0, result.stderr);
+  inspect(dir, 'offline.html', true);
+  assert.notEqual(run('--offline', '--out', 'offline.html').status, 0);
+});
+
+test('CLI emits one offline year, never overwrites, handles spaces and multiple sources', t => {
+  const { run, dir, write } = setup(t);
+  const lines = [user('2024-02-29T12:00:00Z'), user('2026-02-01T00:01:00Z')];
+  write('my export.jsonl', ['bad line', ...lines.map(r => JSON.stringify(r))].join('\r\n'));
+  write('extra.json', [user('2026-02-01T00:02:00Z'), lines[1]]);
+  const args = ['--out', 'a report.html', 'my export.jsonl', 'extra.json'];
+  const result = run(...args);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /异常记录 1.+重复记录 1/);
+  const report = inspect(dir, 'a report.html');
+  assert.equal(report.year, 2026);
+  assert.equal(report.sessions, 1);
+  assert.equal(report.total, 2);
+  const before = readFileSync(join(dir, 'a report.html'));
+  assert.notEqual(run(...args).status, 0);
+  assert.deepEqual(readFileSync(join(dir, 'a report.html')), before);
+  assert.equal(run('my export.jsonl', '--year', '2024', '--out', 'old.html').status, 0);
+  assert.equal(inspect(dir, 'old.html').daily[59], 1);
+});
+
+test('CLI limits directory reads and never executes a legacy shard', t => {
+  const { run, dir, write } = setup(t);
+  for (const folder of ['data/nested', 'data/.git', 'data/subagents']) mkdirSync(join(dir, folder), { recursive: true });
+  const secret = user('2029-01-01T13:00:00Z');
+  write('data/.git/extra.jsonl', secret);
+  write('data/subagents/extra.jsonl', secret);
+  write('data/settings.json', secret);
+  write('data/nested/parts.ndjson', user('2026-01-01T10:00:00Z'));
+  write('data/conversations-001.json', [user('2026-01-02T10:00:00Z')]);
+  write('data/month-2026-03.js', 'window.__UIA_SHARDS__["2026-03"] = ' + JSON.stringify([{
+    timestamp: '2026-03-05T10:00:00Z', sessionId: privateMarker, runtime: 'codex',
+    classification: 'human', text: privateMarker
+  }]) + ';\nthrow new Error("must not run");\n');
+  const result = run('data', 'data/nested', '--out', 'merged.html');
+  assert.equal(result.status, 0, result.stderr);
+  const report = inspect(dir, 'merged.html');
+  assert.equal(report.year, 2026);
+  assert.equal(report.total, 3);
+});
+
+test('CLI rejects invalid invocations, unusable inputs and absent years without creating a file', t => {
+  const { run, write, exists } = setup(t);
+  write('empty.jsonl', '{}\nwrong');
+  write('valid.jsonl', user('2026-04-01T00:00:00Z'));
+  assert.equal(run('--help').status, 0);
+  for (const args of [[], ['--year', '20', 'valid.jsonl'], ['--unknown'], ['empty.jsonl'],
+    [privateMarker + '.jsonl'], ['--year', '2025', 'valid.jsonl']]) {
+    const result = run('--out', 'missing.html', ...args);
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stderr);
+    assert.equal(exists('missing.html'), false);
+  }
+});
+
+test('CLI skips symbolic links and protects their targets', { skip: process.platform === 'win32' }, t => {
+  const { dir, run, write, exists } = setup(t);
+  write('source.jsonl', user('2026-04-01T00:00:00Z'));
+  symlinkSync('source.jsonl', join(dir, 'link.jsonl'));
+  symlinkSync('other.html', join(dir, 'link.html'));
+  assert.notEqual(run('--out', 'a.html', 'link.jsonl').status, 0);
+  assert.equal(exists('a.html'), false);
+  assert.notEqual(run('--out', 'link.html', 'source.jsonl').status, 0);
+  assert.equal(exists('other.html'), false);
+});
