@@ -152,6 +152,20 @@
     return startTrack(ctx, part.value, false);
   }
 
+  async function renderAsync(ctx,signal) {
+    const score = compose(ctx);
+    let start = performance.now();
+    while (true) {
+      signal.throwIfAborted();
+      const part = score.next();
+      if (part.done) return startTrack(ctx, part.value, false);
+      if (performance.now()-start >= 12) {
+        await new Promise(resolve=>setTimeout(resolve,0));
+        start = performance.now();
+      }
+    }
+  }
+
   function startTrack(ctx, buffer, live) {
     const source = ctx.createBufferSource(), level = ctx.createGain();
     source.buffer = buffer;
@@ -240,5 +254,5 @@
     }
     return { play, stop, pause, beat, dispose: release };
   }
-  globalThis.WrappedScore = Object.freeze({ create, render });
+  globalThis.WrappedScore = Object.freeze({ create, render, renderAsync });
 })();

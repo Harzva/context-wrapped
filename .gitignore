@@ -11,3 +11,12 @@ month-*.js
 !docs/index.html
 *.png
 !images/*.png
+
+!docs/share/harzva/index.html
+!local/index.html
+*.mp4
+*.wav
+*.webm
+*.json
+!package.json
+!test/*.json

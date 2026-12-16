@@ -1,6 +1,9 @@
+import '../docs/example.js';
+import '../local/insights.js';
+import '../local/usage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../docs/stats.js';
+import '../local/stats.js';
 const { build, demo } = WrappedStats;
 const entry = (ts, session=1, tool='Codex') => ({ ts: +ts, session, tool });
 const sum = list => list.reduce((a,b)=>a+b,0);

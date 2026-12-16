@@ -5,11 +5,17 @@ import { lstat, readdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { randomBytes } from 'node:crypto';
+import { reader, viewerKit } from './reader.mjs';
+import { movie } from './video.mjs';
 
 const usage = [
   '用法  node bin/wrapped.mjs --out <新文件.html> [--year YYYY] <文件或目录> ...',
+  '      node bin/wrapped.mjs --year YYYY --stats summary.json --out year.html --video year.mp4 <目录>',
   '      node bin/wrapped.mjs --offline --out <新文件.html>',
-  '--offline 只打包离线工具与合成示例，不读取会话记录。',
+  '--stats 写汇总 JSON，--notes 读自己的智能体撰写的解读 JSON，--name 指定公开昵称。',
+  '--video 在本机用 Chrome 导出 MP4，可追加 --silent 关闭配乐。--share 写只读 HTML，不上传。',
+  '--example 使用已公开的 Harzva 年报，不能和会话目录混用。',
+  '--offline 只打包离线工具与作者年报，不读取会话记录。',
   '仅处理指定的本机记录。目录内递归查找 JSONL、NDJSON、conversations.json 及数字分片、month-YYYY-MM.js。',
   '可单独指定其他 JSON 文件。默认导出最近有记录的一年。目标目录须已存在，不覆盖文件。'
 ].join('\n');
@@ -17,26 +23,44 @@ const usage = [
 class UserError extends Error {}
 
 function options(args) {
-  const inputs = [];
-  let out, year, offline = false;
+  const config = {inputs:[]};
+  const extensions = {out:'html',notes:'json',stats:'json',video:'mp4',share:'html'};
   while (args.length) {
     const arg = args.shift();
-    if (arg === '--') { inputs.push(...args); break; }
+    if (arg === '--') { config.inputs.push(...args); break; }
     if (arg === '--help' || arg === '-h') return null;
-    if (arg === '--offline' && !offline) offline = true;
-    else if (arg === '--out' && !out) {
-      out = args.shift();
-      if (!out || out.startsWith('-') || !/\.html$/i.test(out)) throw new UserError(usage);
-    } else if (arg === '--year' && !year) {
-      const value = args.shift();
-      if (!/^20\d{2}$/.test(value)) throw new UserError('请使用四位年份，例如 --year 2026。');
-      year = Number(value);
-    } else if (arg.startsWith('-')) throw new UserError(usage);
-    else inputs.push(arg);
+    if (!arg.startsWith('-')) { config.inputs.push(arg); continue; }
+    const key = arg.slice(2);
+    if (!arg.startsWith('--') || Object.hasOwn(config,key)) throw new UserError(usage);
+    if (['offline','example','silent'].includes(key)) { config[key]=true; continue; }
+    const value = args.shift();
+    if (!value || value.startsWith('-')) throw new UserError(usage);
+    if (key==='year' && /^20\d\d$/.test(value)) config.year=Number(value);
+    else if (key==='name' && /^[\p{L}\p{N}_-]{1,18}$/u.test(value) && !unsafe.test(value)) config.name=value;
+    else if (Object.hasOwn(extensions,key) && value.toLowerCase().endsWith('.'+extensions[key])) config[key]=value;
+    else throw new UserError(usage);
   }
-  if (offline && (inputs.length || year)) throw new UserError('--offline 不接受输入文件、目录或年份。');
-  if ((!offline && !inputs.length) || inputs.includes('') || !out) throw new UserError(usage);
-  return { out, year, inputs, offline };
+  const {offline,example,year,inputs,silent,video} = config;
+  if (offline && (!config.out || Object.keys(config).length!==3 || inputs.length)) throw new UserError(usage);
+  if (example && (inputs.length || year || config.name || config.notes)) throw new UserError(usage);
+  if ((!example && !offline && !inputs.length) || inputs.includes('') || (silent && !video)) throw new UserError(usage);
+  config.outputs = ['out','stats','share','video'].filter(key=>config[key]);
+  if (!config.outputs.length || new Set(config.outputs.map(k=>resolve(config[k]))).size!==config.outputs.length) throw new UserError(usage);
+  return config;
+}
+
+// Treat the agent's optional editorial text as data, never markup or commands.
+const unsafe = /[<>\u0000-\u001f]|https?:|[/~\\]|@|\b(?:sk-|gh[pousr]_|github[_]pat_|bearer\s|api[_-]?key|authorization\b)|[A-Za-z0-9+_=-]{25,}|\d{10,}|(?:密钥|密码|令牌)\s*[:：=]/i;
+async function readNotes(path) {
+  const msg = '解读文件应为 1–5 段纯文字的 JSON 数组。每段最多 240 字，请移除凭据、链接、路径与标记。';
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.size>8192) throw new Error();
+    const data = JSON.parse(readFileSync(path,{encoding:'utf8',flag:readFlags}));
+    if (!Array.isArray(data) || !data.length || data.length>5 ||
+      data.some(v=>typeof v!=='string'||!v.trim()||v.length>240||unsafe.test(v))) throw new Error();
+    return data.map(v=>v.trim());
+  } catch { throw new UserError(msg); }
 }
 
 const ignored = new Set(['node_modules', '.git', '.hg', '.svn', '.cache', '.venv', '__pycache__', 'subagent', 'subagents']);
@@ -92,15 +116,16 @@ async function collect(inputs) {
 
 // Use only assets local to the distributed web app, never paths from the input.
 function asset(path, extension) {
-  const name = path.replace(/^\.\//, '').split(/[?#]/)[0];
+  const shared = path.startsWith('../docs/');
+  const name = (shared ? path.slice(8) : path).replace(/^\.\//, '').split(/[?#]/)[0];
   if (!/^[a-zA-Z0-9_.-]+$/.test(name) || !name.endsWith(extension)) throw new Error('Invalid asset');
-  return readFileSync(new URL('../docs/' + name, import.meta.url), { encoding: 'utf8', flag: readFlags });
+  return readFileSync(new URL((shared ? '../docs/' : '../local/') + name, import.meta.url), { encoding: 'utf8', flag: readFlags });
 }
 
 function standalone(report) {
   const nonce = randomBytes(18).toString('base64');
-  const tag = code => '<script nonce="' + nonce + '">' + code.replace(/<\/script/gi, '<\\/script') + '</script>';
-  const scripts = [];
+  const tag = (code, id='') => '<script nonce="' + nonce + '"' + (id ? ' data-display="'+id+'"' : '') + '>' + code.replace(/<\/script/gi, '<\\/script') + '</script>';
+  const scripts = [tag('window.WrappedViewerKit='+JSON.stringify(viewerKit()).replaceAll('<','\\u003c')+';')];
   if (report) {
     const data = JSON.stringify([report]).replaceAll('<', '\\u003c');
     scripts.push(tag('window.CW_REPORTS=' + data + ';'));
@@ -110,7 +135,7 @@ function standalone(report) {
     .replace(/<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref=["']([^"']+)["'][^>]*>/gi,
       (_, path) => '<style>' + asset(path, '.css') + '</style>')
     .replace(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>\s*<\/script>/gi, (_, path) => {
-      scripts.push(tag(asset(path, '.js')));
+      scripts.push(tag(asset(path, '.js'), path.startsWith('../docs/') && !path.endsWith('example.js') ? path.slice(8) : ''));
       return '';
     });
   if (scripts.length < 2 || !page.includes("script-src 'nonce-" + nonce + "'") || !page.includes('</body>')) {
@@ -123,27 +148,55 @@ function standalone(report) {
 async function main() {
   const args = options(process.argv.slice(2));
   if (!args) { console.log(usage); return; }
+  for (const key of args.outputs) {
+    try { await lstat(args[key]); throw new UserError('输出文件已存在。请换一个新文件名。'); }
+    catch(e) { if (e.code!=='ENOENT') throw e; }
+  }
   let report;
-  if (!args.offline) {
-    await import('../docs/parser.js');
-    await import('../docs/stats.js');
+  if (args.example) {
+    await import('../docs/example.js');
+    report = globalThis.WrappedExample;
+  } else if (!args.offline) {
+    await import('../local/insights.js');
+    await import('../local/usage.js');
+    await import('../local/parser.js');
+    await import('../local/stats.js');
     const reports = await collect(args.inputs);
     report = args.year ? reports.find(r => r.year === args.year) : reports[0];
     if (!report) throw new UserError('指定年份没有可用数据。可选年份为 ' + reports.map(r => r.year).join('、') + '。');
   }
-  const html = standalone(report);
-  try {
-    await writeFile(args.out, html, { flag: 'wx', mode: 0o600 });
-  } catch (error) {
-    if (error.code === 'EEXIST') throw new UserError('输出文件已存在。请换一个新文件名。');
-    throw new UserError('写入失败。请检查目标目录是否存在、可写，并有足够空间。');
+  const stats = args.stats ? JSON.stringify(report,(key,v)=>['notes','signature','byline'].includes(key)?undefined:v,2)+'\n' : null;
+  if (args.name) report.byline = args.name;
+  if (args.notes) report.notes = await readNotes(args.notes);
+  const html = args.out || args.video ? standalone(report) : null;
+  async function save(path, data) {
+    try { await writeFile(path, data, {flag:'wx',mode:0o600}); }
+    catch (error) {
+      if (error.code === 'EEXIST') throw new UserError('输出文件已存在。请换一个新文件名。');
+      throw new UserError('写入失败。请检查目标目录是否存在、可写，并有足够空间。');
+    }
   }
+  if (args.out) await save(args.out,html);
   if (args.offline) {
-    console.log('已打包离线工具，仅含合成示例。用浏览器打开即可导入本机记录。');
+    console.log('已打包离线工具，包含作者的公开年报。用浏览器打开即可导入本机记录。');
     return;
   }
-  console.log('已生成 ' + report.year + ' 年离线报告，共 ' + report.days + ' 个活跃日，' + report.sessions + ' 场会话，' + report.total + ' 次输入。');
-  console.log('报告含每日活动等统计，分享前请检查。');
+  if (args.stats) await save(args.stats,stats);
+  if (args.share) await save(args.share,reader(report));
+  console.log(report.year+' 年统计完成，共 '+report.days+' 个活跃日，'+report.sessions+' 场会话，'+report.total+' 次输入。');
+  if (args.video) {
+    console.log('正在用本机浏览器制作竖屏 MP4…');
+    let video;
+    try { video = await movie(html,!args.silent,!!args.example); }
+    catch(e) {
+      const reason = e.message === 'browser' ? '找不到本机 Chrome，请用 CHROME_PATH 指向已安装的浏览器。' :
+        '本机浏览器没能完成 MP4 编码。请使用支持 H.264 和 AAC 的新版 Chrome，或打开本地 HTML 手动导出。';
+      throw new UserError(reason + ' 已写出的其他文件仍保留，可单独用 --video 重试。');
+    }
+    await save(args.video,video);
+    console.log('已在本机生成 '+(args.silent?'无声':'配乐')+' MP4，时长约 26 秒。');
+  }
+  console.log('完成。输出只保存在本机，分享前请检查统计和解读文字。');
 }
 
 main().catch(error => {

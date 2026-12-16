@@ -115,6 +115,6 @@
     buttons();
   });
   window.addEventListener('pageshow', refresh);
-  window.RingPlayer = {mount};
+  window.RingPlayer = {mount, silence:()=>{if (audible) music.click();}};
   buttons();
 })();

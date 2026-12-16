@@ -1,0 +1,39 @@
+// Build a *viewer*, never the local importer or movie maker. A hosted report
+// and a standalone share page use exactly the same presentation components.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import '../local/share.js';
+
+const asset = name => readFileSync(new URL('../docs/'+name,import.meta.url),'utf8');
+const source = readFileSync(new URL('../local/index.html',import.meta.url),'utf8');
+const icon = source.match(/<link rel="icon".*?>/)[0];
+const brand = source.match(/<a class="wordmark".*?<\/a>/s)[0];
+const music = source.match(/<button [^>]*id="music-toggle".*?<\/button>/s)[0];
+const art = source.match(/<figure class="art-figure".*?<\/figure>/s)[0]
+  .replace('以便在本机生成年报','以便查看这份年报');
+const sections = source.slice(source.indexOf('<section class="report page-width"'),source.indexOf('</main>'))
+  .replace(/<div class="(?:report-tools|export-row|closing-actions)".*?<\/div>/gs,'')
+  .replace(/<div id="quote-control".*?<\/div>/s,'')
+  .replace('导入本地记录后，数字与图形会换成你的年度轨迹。','按记录覆盖的日期统计。')
+  .replace('作者真实年报，仅展示汇总统计。','仅统计作者选择公开的范围。')
+  .replace(/[ \t]+$/gm,'').trimEnd();
+
+const markup = {icon,brand,music,art,sections};
+const common = ['story.js','exhibit.js','score.js','player.js','style.css'];
+export function reader(report=null, landing=false) {
+  const kit = report ? {...markup, ...Object.fromEntries([...common,'reader.js'].map(f=>[f,asset(f)]))} : markup;
+  return WrappedShare.reader(kit,report,landing,randomBytes(18).toString('base64'));
+}
+
+// The single-file tool already contains the charts and stylesheet. Reuse those
+// inline sources to avoid shipping two copies. No fetch or eval is needed.
+export function viewerKit() {
+  return {...markup, 'reader.js':asset('reader.js')};
+}
+if (process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
+  writeFileSync(new URL('../docs/index.html',import.meta.url),reader(null,true));
+  writeFileSync(new URL('../docs/share/harzva/index.html',import.meta.url),reader());
+}

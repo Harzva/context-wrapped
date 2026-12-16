@@ -1,7 +1,10 @@
+import '../docs/example.js';
+import '../local/insights.js';
+import '../local/usage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../docs/parser.js';
-import '../docs/stats.js';
+import '../local/parser.js';
+import '../local/stats.js';
 
 test('local import is replace-on-success, cancelable, and clears on reset', async () => {
   const callbacks = {};
@@ -14,7 +17,7 @@ test('local import is replace-on-success, cancelable, and clears on reset', asyn
     scrollTo() {}, showImport() {}, closeImport() {}, toast() {}
   };
   globalThis.document = { querySelector: () => null };
-  await import('../docs/app.js');
+  await import('../local/app.js');
   const { CW } = window;
   const row = (year, content = 'test') => JSON.stringify({
     role: 'user', timestamp: year + '-05-22T14:59:59', content

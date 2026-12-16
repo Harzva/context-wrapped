@@ -19,7 +19,7 @@
     };
     const fmt = n => n.toLocaleString('zh-CN');
     write('Context Wrapped', 84, 116, 51, true);
-    write((demo ? '合成示例   /   ' : 'AI 协作年报   /   ') + report.year, 1356, 112, 38, false, 640, 'right');
+    write((demo ? '作者年报   /   ' : 'AI 协作年报   /   ') + report.year, 1356, 112, 38, false, 640, 'right');
     const svg = window.artSVG(report);
     const image = new Image();
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
@@ -37,7 +37,7 @@
       write(n, x, 1648, 91, true, 390);
       write(label, x, 1716, 40, false, 390);
     });
-    write('harzva.github.io/context-wrapped', 84, 1836, 35, false);
+    write('Context Wrapped', 84, 1836, 35, false);
     write('按所选会话统计', 1356, 1836, 33, false, 490, 'right');
     return saveBlob(canvas);
   }
@@ -71,7 +71,7 @@
       download.href = url;
       download.textContent = '保存 PNG 海报';
       download.style.cssText = 'display:block;margin-top:14px;padding:13px;text-align:center;color:Canvas;background:CanvasText;text-decoration:none;border-radius:5px;font-size:16px;font-weight:600';
-      status.textContent = demo ? '这张海报使用示例数据。导入会话后可生成你的版本。' : '包含使用量和活动节奏，不含对话原文、项目名或路径。请确认后再分享。';
+      status.textContent = demo ? '这张海报来自作者的真实汇总数据。导入会话后可生成你的版本。' : '包含使用量和活动节奏，不含对话原文、项目名或路径。请确认后再分享。';
       panel.append(preview, download);
     } catch {
       if (panel.open) status.textContent = '浏览器未能生成图片，请使用新版浏览器重试。';

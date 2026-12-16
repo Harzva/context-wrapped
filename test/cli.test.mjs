@@ -50,7 +50,7 @@ function inspect(dir, name, offline = false) {
   const data = JSON.parse(text.match(/window\.CW_REPORTS=(\[[^\n]*\]);<\/script>/)[1]);
   assert.equal(data.length, 1);
   assert.deepEqual(Object.keys(data[0]).sort(),
-    ['daily', 'days', 'depth', 'hours', 'longest', 'months', 'sessions', 'streak', 'tools', 'total', 'weekdays', 'year']);
+    ['daily', 'days', 'depth', 'hours', 'insights', 'longest', 'months', 'sessions', 'streak', 'tools', 'total', 'weekdays', 'year']);
   return data[0];
 }
 
@@ -130,4 +130,60 @@ test('CLI skips symbolic links and protects their targets', { skip: process.plat
   assert.equal(exists('a.html'), false);
   assert.notEqual(run('--out', 'link.html', 'source.jsonl').status, 0);
   assert.equal(exists('other.html'), false);
+});
+
+test('one run separates raw input, agent statistics, notes and standalone read-only output', t => {
+  const {run,dir,write} = setup(t);
+  write('a.jsonl',user('2026-03-01T11:22:33Z'));
+  write('notes.json',['仅有一天记录，暂时不能推断趋势。']);
+  const result=run('--name','小林','--notes','notes.json','--out','year.html','--stats','summary.json',
+    '--share','public.html','a.jsonl');
+  assert.equal(result.status,0,result.stderr);
+  const stats=readFileSync(join(dir,'summary.json'),'utf8');
+  const share=readFileSync(join(dir,'public.html'),'utf8');
+  const main=readFileSync(join(dir,'year.html'),'utf8');
+  for (const text of [stats,share,main]) assert.ok(!text.includes(privateMarker));
+  assert.equal(JSON.parse(stats).total,1);
+  assert.doesNotMatch(stats,/小林|暂时不能|signature|notes|byline/);
+  for (const text of [share,main]) {
+    assert.match(text,/小林/);
+    assert.match(text,/暂时不能/);
+    assert.match(text,/connect-src 'none'/);
+  }
+  assert.doesNotMatch(share,/<input|<video|<form|<script[^>]+src=|WrappedEncoder|WrappedParser|逮住一个细节/);
+  assert.match(share,/id="music-toggle"/);
+  assert.match(main,/WrappedParser/);
+});
+
+test('rejects bad note data, duplicate destinations and mixing the author example with other sources', t => {
+  const {run,write,exists}=setup(t);
+  write('a.jsonl',user('2026-03-01T11:22:33Z'));
+  for (const data of [['<script>'],['  '],['a'.repeat(241)],['https://example.com'],
+      ['A/B'],['密钥=示例'],[null],['a','b','c','d','e','f'],{}]) {
+    write('notes.json',data);
+    assert.notEqual(run('--notes','notes.json','--out','bad.html','a.jsonl').status,0);
+    assert.equal(exists('bad.html'),false);
+  }
+  for (const args of [['--share','bad.html','a.jsonl'],['--example','a.jsonl'],
+      ['--example','--name','Kim'],['--silent','a.jsonl']]) {
+    assert.notEqual(run('--out','bad.html',...args).status,0);
+    assert.equal(exists('bad.html'),false);
+  }
+});
+
+test('video failure leaves the local report intact and never writes a fake MP4', t => {
+  const {run,dir,exists,write}=setup(t);
+  write('a.jsonl',user('2026-03-01T11:22:33Z'));
+  const before=process.env.CHROME_PATH;
+  try {
+    process.env.CHROME_PATH=join(dir,'absent-browser');
+    const r=run('--video','year.mp4','--out','year.html','a.jsonl');
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/CHROME_PATH/);
+    assert.equal(exists('year.mp4'),false);
+    assert.equal(inspect(dir,'year.html').total,1);
+  } finally {
+    if (before===undefined) delete process.env.CHROME_PATH;
+    else process.env.CHROME_PATH=before;
+  }
 });

@@ -1,7 +1,7 @@
 // All dates are expressed in the device's local calendar, including across DST changes.
 (() => {
   'use strict';
-  const allowed = new Set(['Codex', 'Claude Code', 'Kimi Code', 'ChatGPT']);
+  const allowed = new Set(globalThis.WrappedInsights?.tools || ['Codex', 'Claude Code', 'Kimi Code', 'ChatGPT']);
   const zeros = n => Array(n).fill(0);
   const lengthOfYear = y => (Date.UTC(y + 1, 0) - Date.UTC(y, 0)) / 86400000;
   function empty(year) {
@@ -18,8 +18,9 @@
       if (!(year >= 2000 && year < 2100)) continue;
       const month = d.getMonth();
       const day = (Date.UTC(year, month, d.getDate()) - Date.UTC(year, 0)) / 86400000;
-      if (!byYear.has(year)) byYear.set(year, { report: empty(year), sizes: new Map(), counts: new Map() });
-      const { report, sizes, counts } = byYear.get(year);
+      if (!byYear.has(year)) byYear.set(year, { report: empty(year), sizes: new Map(), counts: new Map(), records: [] });
+      const { report, sizes, counts, records } = byYear.get(year);
+      records.push(event);
       const tool = allowed.has(event.tool) ? event.tool : 'Other';
       counts.set(tool, 1 + (counts.get(tool) || 0));
       sizes.set(event.session, 1 + (sizes.get(event.session) || 0));
@@ -29,7 +30,7 @@
       report.weekdays[(d.getDay() + 6) % 7]++;
       report.daily[day]++;
     }
-    return Array.from(byYear.values(), ({ report, sizes, counts }) => {
+    return Array.from(byYear.values(), ({ report, sizes, counts, records }) => {
       report.sessions = sizes.size;
       for (const n of sizes.values()) {
         report.depth[n === 1 ? 0 : n <= 5 ? 1 : n <= 20 ? 2 : 3]++;
@@ -43,32 +44,12 @@
         run = n ? run + 1 : 0;
         report.streak = Math.max(report.streak, run);
       }
+      if (globalThis.WrappedInsights) report.insights = WrappedInsights.summarize(report,records);
       return report;
     }).sort((a, b) => b.year - a.year);
   }
-  // Reproducible, entirely synthetic activity. No personal stats or prompts are bundled.
   function demo() {
-    const year = 2026;
-    let seed = 117, session = 0;
-    const random = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
-    const events = [];
-    for (let day = 1; day <= lengthOfYear(year); day++) {
-      const date = new Date(year, 0, day, 12);
-      const weekend = [0,6].includes(date.getDay());
-      const strength = [0.4,0.32,0.66,0.5,0.85,0.68,0.48,0.78,1,0.66,0.94,0.81][date.getMonth()];
-      if (random() < (weekend ? 0.46 : 0.13)) continue;
-      const n = Math.ceil((random() * 6 + 0.5) * strength * (weekend ? 0.65 : 1));
-      for (let j = 0; j < n; j++) {
-        session++;
-        const tool = ['Codex', 'Claude Code', 'Kimi Code', 'ChatGPT'][Math.floor(random() ** 1.65 * 4)];
-        const hour = Math.floor([8, 13, 19, 19][Math.floor(random() * 4)] + random() * 5);
-        const turns = 1 + Math.floor(random() ** 4 * 29);
-        for (let i = 0; i < turns; i++) {
-          events.push({ ts: +new Date(year, 0, day, hour, i * 2), session, tool });
-        }
-      }
-    }
-    return build(events)[0];
+    return structuredClone(globalThis.WrappedExample);
   }
   globalThis.WrappedStats = Object.freeze({ build, demo });
 })();

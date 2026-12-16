@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const instruction = '请按 https://github.com/Harzva/context-wrapped 的 README 在本地生成我的 AI 协作年报。先让我确认会话文件或目录和年份，然后在本机运行 CLI。不要把日志内容发给模型，不要上传报告或覆盖文件。';
+  const instruction = '请按 https://github.com/Harzva/context-wrapped 的 SKILL.md 在本机分析我选定的 AI 会话，生成带个性化解读的 HTML 年报和配乐 MP4。只用本地统计，不上传日志、年报或视频。';
   const command = document.getElementById?.('ai-command');
   if (command) command.textContent = instruction;
   const demo = WrappedStats.demo();
@@ -101,7 +101,7 @@
         window.loadState({busy:false, error:true, message:'未找到会话文件。请先解压，再选择 JSONL、conversations.json 或月度分片。'});
         return;
       }
-      const parser = WrappedParser.create();
+      const parser = WrappedParser.create({suggestQuotes:true});
       let failed = 0, large = 0, index = 0;
       async function tick() {
         progress('在本机读取 ' + (index + 1).toLocaleString() + ' / ' + items.length.toLocaleString() + ' 份文件…');
@@ -136,6 +136,10 @@
         window.loadState({busy:false,error:true,message:['没有找到带日期的用户文字输入。请检查文件格式或改选其他记录', ...notes].join('。') + '。'});
         return;
       }
+      for (const report of result) {
+        const suggestion = parser.suggestion(report.year);
+        if (suggestion) window.suggestQuote?.(report,suggestion);
+      }
       reports = result;
       current = reports[0];
       draw();
@@ -168,7 +172,7 @@
   window.addEventListener('drop', e => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    if (task || document.querySelector('#poster-preview[open]')) return;
+    if (task || document.querySelector('#poster-preview[open], #film-dialog[open]')) return;
     const items = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
     const plain = [...e.dataTransfer.files];
     begin(async signal => {
@@ -200,7 +204,12 @@
   }
   window.CW = Object.freeze({
     files: () => pick(false), folder: () => pick(true), cancel, reset, year: select, copy,
+    movieBlob: (sound,author=false) => window.WrappedEncoder.exportFilm(current,author,sound,new AbortController().signal,()=>{}),
+    video: () => window.exportYear(current, !reports.length),
+    html: () => window.saveYear(current, 'html'),
+    stats: () => window.saveYear(current, 'json'),
     poster: () => window.previewPoster(current, !reports.length)
   });
   draw();
+  if (window.location?.hash === '#import') window.showImport();
 })();

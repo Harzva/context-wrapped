@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../docs/parser.js';
+import '../local/parser.js';
 
 const time = Date.UTC(2025, 11, 30, 1, 2, 3);
 const iso = new Date(time).toISOString();

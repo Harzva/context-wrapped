@@ -103,7 +103,9 @@
     const offset = (Date.UTC(year, monthIndex) - Date.UTC(year, 0)) / 86400000;
     const segment = report.daily.slice(offset, offset + new Date(Date.UTC(year, monthIndex+1, 0)).getUTCDate());
     const peak = Math.max(...segment);
-    return (monthIndex + 1) + ' 月活跃 ' + segment.filter(Boolean).length + ' 天，共输入 ' + fmt(value) + ' 次。' + (segment.indexOf(peak) + 1) + ' 日最多，共 ' + fmt(peak) + ' 次。';
+    const detail = report.insights?.months?.[monthIndex];
+    const extra = [detail?.tool && '常用工具是 ' + detail.tool, detail?.intent && '「' + detail.intent.name + '」命中 ' + fmt(detail.intent.count) + ' 条'].filter(Boolean);
+    return (monthIndex + 1) + ' 月活跃 ' + segment.filter(Boolean).length + ' 天，共输入 ' + fmt(value) + ' 次。' + (segment.indexOf(peak) + 1) + ' 日最多，共 ' + fmt(peak) + ' 次。' + (extra.length ? extra.join('，') + '。' : '');
   }
 
   function drawMonths(report) {
@@ -144,14 +146,18 @@
     host.innerHTML = values.map((value, i) => `<div class="weekday-row"><span class="weekday-name">${WEEKDAYS[i]}</span><span class="weekday-track"><i class="weekday-fill" style="--bar-width:${value / max * 100}%"></i></span><span class="weekday-count">${fmt(value)}</span></div>`).join('');
   }
 
-  function drawTools(report) {
+  function drawTools(report, expanded = false) {
     const host = get('tools-chart');
     if (!host) return;
-    const values = (Array.isArray(report.tools) ? report.tools : []).map(item => ({name: String(item?.name ?? '其他'), count: Math.max(0, numeric(item?.count))})).slice(0, 6);
+    const values = (Array.isArray(report.tools) ? report.tools : []).map(item => ({name: String(item?.name ?? '其他'), count: Math.max(0, numeric(item?.count)), action:report.insights?.toolTasks?.find(t=>t.tool===item.name)?.task})).slice(0, expanded ? undefined : 6);
+    const more = get('all-tools');
+    more.hidden = report.tools.length <= 6;
+    more.setAttribute('aria-expanded',String(expanded));
+    more.textContent = expanded ? '收起工具列表 ↑' : '查看全部 ' + report.tools.length + ' 种工具 ↓';
     if (!values.some(item => item.count)) { host.innerHTML = '<p class="empty-chart">暂无可识别的工具记录。</p>'; return; }
     const max = Math.max(1, ...values.map(item => item.count));
     const labels = {'Codex':'Codex','Claude Code':'Claude Code','Kimi Code':'Kimi Code','ChatGPT':'ChatGPT','Other':'其他'};
-    host.innerHTML = values.map(item => `<div class="rank-row"><span class="rank-name">${xml(labels[item.name] ?? item.name)}</span><span class="rank-track"><i class="rank-fill" style="--bar-width:${item.count / max * 100}%"></i></span><span class="rank-count">${fmt(item.count)}</span></div>`).join('');
+    host.innerHTML = values.map(item => `<div class="rank-row"><span class="rank-name">${xml(labels[item.name] ?? item.name)}</span><span class="rank-track"><i class="rank-fill" style="--bar-width:${item.count / max * 100}%"></i></span><span class="tool-action">${item.action ? xml(item.action) : '—'}</span><span class="rank-count">${fmt(item.count)}</span></div>`).join('');
   }
 
   function drawDepth(report) {
@@ -166,35 +172,13 @@
     if (!report || typeof report !== 'object') return;
     const year = Math.trunc(numeric(report.year)) || 2026;
     selectedReport = report;
-    document.querySelector('.browse-link').firstChild.textContent = isDemo ? '浏览示例 ' : '查看年报 ';
-    document.querySelector('.hero-actions button').firstChild.textContent = isDemo ? '生成我的年报 ' : '预览海报 ';
-    document.querySelector('.hero-actions button').dataset.action = isDemo ? 'import' : 'poster';
-    document.querySelector('.hero-deck').textContent = isDemo
-      ? '选取本机对话，生成你的协作年轮。看看你最常和谁聊，几点最爱提问。'
-      : year + ' 年，你在 ' + fmt(report.days) + ' 天里，和 AI 展开了 ' + fmt(report.sessions) + ' 场对话，发出了 ' + fmt(report.total) + ' 条消息。';
-    document.querySelector('[data-action="reset"]').hidden = !!isDemo;
+    globalThis.localControls?.(report, isDemo, years);
     put('year-title', year);
-    put('hero-mode', isDemo ? `${year} 年示例` : `${year} 年 · 本机数据`);
-    put('overview-lede', isDemo
-      ? `${year} 年的这份示例里，平均每个活跃日有 ${(report.total / report.days).toFixed(1)} 次输入。`
-      : `${year} 年，平均每个活跃日有 ${(report.total/report.days).toFixed(1)} 次输入。`);
     put('stat-total', fmt(report.total));
     put('stat-days', fmt(report.days));
     put('stat-sessions', fmt(report.sessions));
     put('stat-streak', fmt(report.streak));
     put('stat-longest', fmt(report.longest));
-    put('report-mode-note', isDemo
-      ? '✳ 这些数字来自合成示例，未使用任何人的对话。'
-      : `✳ ${year} 年本机汇总 · 仅统计选中的记录。未导入的月份可能显示为零。`);
-    const select = get('year-select');
-    if (select) {
-      const available = Array.isArray(years) ? years.map(Number).filter(n => Number.isInteger(n) && n >= 2000 && n < 2100) : [];
-      if (!available.includes(year)) available.push(year);
-      available.sort((a, b) => b - a);
-      select.innerHTML = available.map(y => `<option value="${y}">${y} 年</option>`).join('');
-      select.value = String(year);
-      select.disabled = available.length < 2;
-    }
     const art = get('artwork');
     if (art) {
       art.innerHTML = artSVG(report);
@@ -207,6 +191,7 @@
     drawWeekdays(report);
     drawTools(report);
     drawDepth(report);
+    window.WrappedStory.draw(report);
     const collab = get('collab-intro');
     if (collab) collab.textContent = isDemo ? '工具按消息计数，会话深度按场次计数。' : `共 ${fmt(report.sessions)} 场会话。每一场按可见输入轮数归入一个区间。`;
     const note = get('report-mode-note');
@@ -217,16 +202,11 @@
 
   function dailyLength(report) { return normalizeDaily(report).length; }
 
-  function callCW(name, ...args) {
-    const fn = globalThis.CW?.[name];
-    if (typeof fn === 'function') fn(...args);
-  }
-
   function showToast(message) {
     const node = get('toast');
     if (!node) return;
     const dialog = get('import-dialog');
-    if (dialog.open) {
+    if (dialog?.open) {
       put('import-status', message);
       get('import-status').classList.remove('is-error');
       return;
@@ -237,66 +217,12 @@
     showToast.timer = setTimeout(() => node.classList.remove('is-visible'), 2600);
   }
 
-  function showImport() {
-    const dialog = get('import-dialog');
-    if (!dialog) return;
-    const status = get('import-status');
-    if (status && !dialog.open) {
-      status.textContent = '等待选择文件，或把文件拖到上方。';
-      status.classList.remove('is-error');
-    }
-    if (!dialog.open && typeof dialog.showModal === 'function') {
-      dialog.showModal();
-      dialog.scrollTop = 0;
-    }
-  }
-
-  function closeImport() {
-    const dialog = get('import-dialog');
-    if (dialog?.open) dialog.close();
-
-  }
-
-  function loadState(state = {}) {
-    const dialog = get('import-dialog');
-    const feedback = document.querySelector('.import-feedback');
-    const status = get('import-status');
-    const progress = get('import-progress');
-    const cancel = document.querySelector('.cancel-button');
-    const busy = Boolean(state.busy);
-    if (dialog) dialog.setAttribute('aria-busy', String(busy));
-    if (feedback) feedback.setAttribute('aria-busy', String(busy));
-    if (status && state.message !== undefined) {
-      status.textContent = String(state.message ?? '');
-      status.classList.toggle('is-error', Boolean(state.error));
-      status.setAttribute('aria-live', state.error ? 'assertive' : 'polite');
-    } else if (status && !state.error) status.classList.remove('is-error');
-    if (progress) { progress.hidden = !busy; progress.toggleAttribute('aria-hidden', !busy); }
-    if (cancel) cancel.hidden = !busy;
-    for (const button of document.querySelectorAll('.import-actions button:not(.cancel-button), .ai-prompt button')) button.disabled = busy;
-  }
-
+  get('all-tools').addEventListener('click', event => drawTools(selectedReport,event.currentTarget.getAttribute('aria-expanded') !== 'true'));
+  globalThis.ringTraces = traces;
   globalThis.artSVG = artSVG;
   globalThis.renderReport = renderReport;
-  globalThis.showImport = showImport;
-  globalThis.closeImport = closeImport;
-  globalThis.loadState = loadState;
   globalThis.toast = showToast;
-
-  document.addEventListener('click', event => {
-    const button = event.target.closest('[data-action]');
-    if (button) {
-      switch (button.dataset.action) {
-        case 'import': showImport(); break;
-        case 'close-import': callCW('cancel'); closeImport(); break;
-        case 'files': callCW('files'); break;
-        case 'folder': callCW('folder'); break;
-        case 'cancel': callCW('cancel'); break;
-        case 'reset': callCW('reset'); break;
-        case 'poster': callCW('poster'); break;
-        case 'copy': callCW('copy'); break;
-      }
-    }
+  document.addEventListener('click', event=>{
     const month = event.target.closest('[data-month]');
     if (month) {
       const activeMonth = Number(month.dataset.month);
@@ -309,6 +235,4 @@
       }
     }
   });
-  get('year-select')?.addEventListener('change', event => callCW('year', Number(event.target.value)));
-  get('import-dialog')?.addEventListener('cancel', () => callCW('cancel'));
 })();
