@@ -40,7 +40,7 @@
         </div>
         <h1 id="hero-title">逮住一个细节，<br><span>继续优化。</span></h1>
         <p class="hero-deck">光是这句话，我就说了 54 次。<br>今年我和 AI 聊了 2,190 场，最长那次聊了 206 轮。</p>
-        <p class="privacy-line"><span class="privacy-dot" aria-hidden="true"></span>用自己的智能体，在本机也做一份。</p>
+        <p class="privacy-line"><span class="privacy-dot" aria-hidden="true"></span>由本机智能体离线生成 · 本页仅为公开托管的只读报告，不含原始对话日志。</p>
         <div class="hero-actions">
           <button class="button-primary" type="button" data-copy="agent">复制给我的智能体 <span aria-hidden="true">↗</span></button>
           <a class="text-button browse-link" href="#report">读完整年报 <span aria-hidden="true">↓</span></a>
@@ -48,6 +48,7 @@
         <div class="reader-links">
           <a href="#make">怎么生成？</a>
           <a href="#atlas">看词云 ↓</a>
+          <a href="#model-story">模型与估值 ↓</a>
           <a href="https://github.com/Harzva/context-wrapped" target="_blank" rel="noreferrer">GitHub 源码 ↗</a>
         </div>
       </div>
@@ -81,6 +82,28 @@
         <div class="stat-item"><span class="stat-label">会话数</span><strong id="stat-sessions">—</strong><span class="stat-unit">场</span></div>
         <div class="stat-item"><span class="stat-label">最长连续</span><strong id="stat-streak">—</strong><span class="stat-unit">天</span></div>
         <div class="stat-item"><span class="stat-label">单场最长</span><strong id="stat-longest">—</strong><span class="stat-unit">轮输入</span></div>
+      </div>
+      <div class="volume-strip" id="volume-strip" aria-label="规模与额度估算" hidden>
+        <div class="volume-cell" id="vol-sessions" hidden>
+          <span class="volume-label">总建会话</span>
+          <strong class="volume-value" id="vol-sessions-val">—</strong>
+          <span class="volume-sub" id="vol-sessions-sub"></span>
+        </div>
+        <div class="volume-cell" id="vol-chars" hidden>
+          <span class="volume-label">输入内容体量</span>
+          <strong class="volume-value" id="vol-chars-val">—</strong>
+          <span class="volume-sub" id="vol-chars-sub"></span>
+        </div>
+        <div class="volume-cell" id="vol-tokens" hidden>
+          <span class="volume-label">累计 Token 额度</span>
+          <strong class="volume-value" id="vol-tokens-val">—</strong>
+          <span class="volume-sub" id="vol-tokens-sub"></span>
+        </div>
+        <div class="volume-cell" id="vol-cost" hidden>
+          <span class="volume-label">按 LiteLLM 估值</span>
+          <strong class="volume-value volume-accent" id="vol-cost-val">—</strong>
+          <span class="volume-sub" id="vol-cost-sub"></span>
+        </div>
       </div>
       <p class="report-note" id="report-mode-note"><span class="note-symbol" aria-hidden="true">✳</span>仅统计作者选择公开的范围。</p>
 
@@ -121,7 +144,6 @@
         <p class="atlas-note">字越大，提到它的消息越多。点词查看次数。</p>
         <div id="word-cloud"></div>
         <p id="word-count" class="chart-insight" aria-live="polite"></p>
-        <details id="term-details"><summary>查看词频明细</summary><ol id="term-list"></ol></details>
       </div>
       <div id="radar-block" hidden>
         <h3>八维协作画像</h3>
@@ -129,6 +151,16 @@
         <div id="radar-plot"></div>
         <p id="radar-note" class="chart-insight"></p>
       </div>
+      <details id="term-details" class="term-explorer" hidden>
+        <summary class="term-summary">
+          <span class="term-summary-label" id="term-summary-label">查看全部高频词排行</span>
+          <span class="term-summary-hint" id="term-summary-hint">按命中消息数排序 · 点击可联动词云</span>
+        </summary>
+        <div class="term-panel">
+          <div class="term-bar" id="term-filters" role="group" aria-label="按词类筛选"></div>
+          <ol id="term-list" class="term-matrix"></ol>
+        </div>
+      </details>
       <p class="annotation atlas-method">按预设中英文词表匹配，同一条消息内每个词和方向各计一次，重复的长模板只计一次。词云展示至少出现两次的词，最多收录 60 个。</p>
     </section>
 
@@ -187,8 +219,47 @@
         </div>
       </div>
       <div class="model-story" id="model-story" hidden>
-        <div><p class="section-index" id="model-label">模型与用量</p><h3 id="model-hero"></h3></div>
-        <div><p id="model-copy"></p><p class="chart-insight" id="model-basis"></p></div>
+        <div class="model-head">
+          <div class="model-head-main">
+            <p class="section-index" id="model-label">MODELS, QUOTA &amp; LITELLM VALUATION</p>
+            <h3 id="model-hero"></h3>
+            <p id="model-copy" class="model-copy"></p>
+          </div>
+          <div class="model-valuation" id="model-valuation" hidden>
+            <span class="model-val-eyebrow" id="model-val-eyebrow">LiteLLM 公开单价估算</span>
+            <strong class="model-val-usd" id="model-val-usd">—</strong>
+            <span class="model-val-cny" id="model-val-cny"></span>
+            <span class="model-val-note" id="model-val-note"></span>
+          </div>
+        </div>
+        <div class="token-mix" id="token-mix" hidden>
+          <div class="token-mix-head">
+            <span class="token-mix-title">Token 构成分布</span>
+            <span class="token-mix-total" id="token-mix-total"></span>
+          </div>
+          <div class="token-mix-bar" id="token-mix-bar" role="img" aria-label="Token 构成比例"></div>
+          <div class="token-mix-legend" id="token-mix-legend"></div>
+        </div>
+        <div class="model-board-wrap" id="model-board-wrap" hidden>
+          <div class="model-board-head" aria-hidden="true">
+            <span>模型与家族</span>
+            <span class="col-num">会话数</span>
+            <span class="col-num">Token 额度</span>
+            <span class="col-num">LiteLLM 参考单价</span>
+            <span class="col-num">估算价值</span>
+          </div>
+          <div class="model-board" id="model-board" role="list" aria-label="各模型会话、Token 用量与 LiteLLM 估值排行"></div>
+          <div class="model-board-foot">
+            <button type="button" id="all-models" class="text-button model-expand" aria-expanded="false" aria-controls="model-board" hidden>展开全部模型 ↓</button>
+          </div>
+        </div>
+        <div class="model-foot">
+          <p class="chart-insight" id="model-basis"></p>
+          <details class="model-method" id="model-method" hidden>
+            <summary class="model-method-summary">估值口径与统计说明</summary>
+            <div class="model-method-body" id="model-method-body"></div>
+          </details>
+        </div>
       </div>
     </section>
 
@@ -199,6 +270,21 @@
           <h2 id="advice-title">下次开聊，可以试试。</h2>
         </div>
         <p id="advice-note" class="section-sidecopy"></p>
+      </div>
+      <div class="persona-studio" id="persona-studio" hidden>
+        <div class="persona-head">
+          <div class="persona-identity">
+            <p class="section-index">PERSONA &amp; ROAST</p>
+            <h3 id="persona-title"></h3>
+            <p class="persona-sub" id="persona-sub"></p>
+            <ul class="persona-traits" id="persona-traits"></ul>
+          </div>
+          <div class="persona-tones" role="group" aria-label="锐评口吻切换">
+            <button type="button" class="text-button" data-tone="roast" aria-pressed="true">口喷锐评</button>
+            <button type="button" class="text-button" data-tone="editorial" aria-pressed="false">冷静复盘</button>
+          </div>
+        </div>
+        <div class="persona-roasts" id="persona-roasts" aria-live="polite"></div>
       </div>
       <div id="advice-list"></div>
       <div class="closing-row">
@@ -213,10 +299,30 @@
 
       </div>
     </section>
+
+    <section class="page-width privacy-manifesto" id="privacy-manifesto" aria-labelledby="privacy-title">
+      <p class="section-index" id="privacy-eyebrow">PRIVACY &amp; LOCAL-FIRST BOUNDARY</p>
+      <h2 id="privacy-title">全部由本地智能体分析，网上只托管最终报告。</h2>
+      <p class="section-intro privacy-summary" id="privacy-summary">分析在你的设备本地完成；线上页面只是作者核对后的静态只读报告（CSP connect-src 'none'），即使你自建同款网站也只托管最终报告，绝不泄露本地数据。</p>
+      <div class="privacy-pillars" id="privacy-pillars">
+        <article class="privacy-pillar">
+          <h3>全部由本地智能体分析</h3>
+          <p>原始对话记录仅在你的电脑本地由你自己的智能体与离线统计程序解析，不经过本站服务器，不要求登录账号或提供 API 密钥。</p>
+        </article>
+        <article class="privacy-pillar">
+          <h3>当前仅为公开托管的只读报告</h3>
+          <p>你正在浏览的网页只是作者本人审查后主动公开的静态汇总成品（严格执行 connect-src 'none'），没有上传接口、没有数据库，也不包含任何原始对话日志。</p>
+        </article>
+        <article class="privacy-pillar">
+          <h3>自建托管也只放最终报告，绝不泄露本地数据</h3>
+          <p>即使你部署一套同款静态站点分享给朋友，托管到公网的也仅仅是你核对过的只读 HTML 汇总报告；你的本机聊天记录、项目路径与私密上下文永远留在本地。</p>
+        </article>
+      </div>
+    </section>
     <section class="page-width make-panel" id="make" aria-labelledby="make-title">
       <p class="section-index">CONTEXT WRAPPED <span>／</span> LOCAL</p>
       <h2 id="make-title">你的年报，交给自己的智能体。</h2>
-      <p>复制下面这段话，发给有本地文件权限的智能体。它可以在你的电脑上生成年报、统计文件和配乐视频。只把你愿意分享的结果发给朋友。</p>
+      <p>复制下面这段话，发给有本地文件权限的智能体。全部解析只在你的电脑本机完成，不上传原始记录；即使你也部署同款网站分享给朋友，线上托管的也只有你核对过的只读报告，绝不泄露本地数据。</p>
       <blockquote id="agent-request">请按 https://github.com/Harzva/context-wrapped 的 SKILL.md 在本机生成我的 AI 协作年报。先确认年份和允许读取的目录。原始记录只交给本机统计程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON 和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。</blockquote>
       <div class="hero-actions">
         <button class="button-primary" type="button" data-copy="agent">复制给我的智能体 <span aria-hidden="true">↗</span></button>
@@ -234,6 +340,8 @@
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="../../example.js"></script>
+  <script src="../../pricing.js"></script>
+  <script src="../../persona.js"></script>
   <script src="../../themes.js"></script>
   <script src="../../chapters.js"></script>
   <script src="../../story.js"></script>

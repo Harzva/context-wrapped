@@ -61,12 +61,86 @@
       (typeof source === 'string' && /^(?:subagent|exec|agent)$|"(?:subagent|exec|parent_thread_id)"\s*:/.test(source)));
   }
 
+  const META_KEY = Symbol.for('WrappedParser.meta');
+
   function create({ suggestQuotes = false } = {}) {
     const sessions = new Map(), seenIds = new Set(), seenMessages = new Set(), events = [];
+    const createdByYear = new Map(), delegatedByYear = new Map(), humanByYear = new Map();
     const insights = globalThis.WrappedInsights, usage = globalThis.WrappedUsage?.create();
     const privateLabels = new Map();
+    let lastMeta = null;
     // Optional browser-only suggestion. Keep text outside events and statistics.
     const candidates = new Map();
+    function trackSession(map, sessionKey, ts) {
+      if (!sessionKey || ts === null) return;
+      const year = new Date(ts).getFullYear();
+      if (!(year >= 2000 && year < 2100)) return;
+      let set = map.get(year);
+      if (!set) { set = new Set(); map.set(year, set); }
+      set.add(sessionKey);
+    }
+    const noteCreated = (sessionKey, ts) => trackSession(createdByYear, sessionKey, ts);
+    const noteDelegated = (sessionKey, ts) => {
+      trackSession(delegatedByYear, sessionKey, ts);
+      trackSession(createdByYear, sessionKey, ts);
+    };
+    const noteHuman = (sessionKey, ts) => {
+      trackSession(humanByYear, sessionKey, ts);
+      trackSession(createdByYear, sessionKey, ts);
+    };
+    function buildMeta(usageSummary) {
+      const years = {};
+      const allYears = new Set([...createdByYear.keys(), ...delegatedByYear.keys(), ...humanByYear.keys()]);
+      if (usageSummary?.byYear) {
+        for (const y of Object.keys(usageSummary.byYear)) allYears.add(Number(y));
+      }
+      for (const year of allYears) {
+        if (!(year >= 2000 && year < 2100)) continue;
+        const created = createdByYear.get(year);
+        const human = humanByYear.get(year);
+        const del = delegatedByYear.get(year);
+        let delegatedSessions = 0;
+        if (del) {
+          for (const k of del) if (!human?.has(k)) delegatedSessions++;
+        }
+        const observed = usageSummary?.byYear?.[year]?.observedSessions || 0;
+        const createdSessions = Math.max(created?.size || 0, human?.size || 0, observed);
+        years[year] = { createdSessions, delegatedSessions };
+      }
+      return { years };
+    }
+    function kimiModel(raw) {
+      const s = id(raw);
+      return !s || s === 'agent-loop' ? '' : s;
+    }
+    function kimiUsage(u) {
+      if (!usage?.claude || !u || typeof u !== 'object') return null;
+      const input = u.inputOther ?? u.input_other ?? u.input_tokens;
+      const output = u.output ?? u.output_tokens;
+      const cacheRead = u.inputCacheRead ?? u.input_cache_read ?? u.cache_read_input_tokens;
+      const cacheWrite = u.inputCacheCreation ?? u.input_cache_creation ?? u.cache_creation_input_tokens;
+      if (input === undefined && output === undefined && cacheRead === undefined && cacheWrite === undefined) return null;
+      return usage.claude({
+        input_tokens: input ?? 0,
+        output_tokens: output ?? 0,
+        cache_read_input_tokens: cacheRead ?? 0,
+        cache_creation_input_tokens: cacheWrite ?? 0
+      });
+    }
+    function peekIgnoredTimestamp(rawOrObj) {
+      if (!file.delegatedPending) return;
+      let ts = null;
+      if (typeof rawOrObj === 'string') {
+        const m = /"(?:timestamp|time|createdAt|create_time)"\s*:\s*(?:"([^"]+)"|(\d+(?:\.\d+)?))/.exec(rawOrObj);
+        if (m) ts = millis(m[1] ?? Number(m[2]));
+      } else if (rawOrObj && typeof rawOrObj === 'object') {
+        ts = millis(rawOrObj.timestamp ?? rawOrObj.time ?? rawOrObj.payload?.timestamp ?? rawOrObj.message?.create_time);
+      }
+      if (ts !== null) {
+        noteDelegated(file.delegatedPending, ts);
+        file.delegatedPending = null;
+      }
+    }
     function suggestion(year) {
       let best;
       for (const item of candidates.get(year)?.values() ?? []) {
@@ -96,6 +170,7 @@
       if (key) seenIds.add(key);
       seenMessages.add(byTime);
       if (!sessions.has(sessionKey)) sessions.set(sessionKey, sessions.size + 1);
+      noteHuman(sessionKey, ts);
       const event = { ts, session: sessions.get(sessionKey), tool };
       if (row.signs) event.signs = row.signs;
       events.push(event);
@@ -145,9 +220,11 @@
       flush();
       const path = String(name ?? '').replaceAll('\\', '/');
       const wire = /(?:^|\/)([^/]+)\/agents\/main\/wire\.jsonl$/i.exec(path);
+      const ignore = /(?:^|\/)subagents?\/|(?:^|\/)agents\/(?!main\/)[^/]+\/wire\.jsonl$/i.test(path);
       file = {
-        number: ++fileNumber, sid: '', turn: '', wire: wire?.[1],
-        ignore: /(?:^|\/)subagents?\/|(?:^|\/)agents\/(?!main\/)[^/]+\/wire\.jsonl$/i.test(path),
+        number: ++fileNumber, sid: '', turn: '', model: '', wire: wire?.[1],
+        kimiUsageSeen: false, ignore,
+        delegatedPending: ignore ? 'delegated:' + (path ? fingerprint(path) : 'file' + fileNumber) : null,
         excluded: new Set(), pending: []
       };
     }
@@ -182,19 +259,25 @@
       let node = id(conversation.current_node);
       if (!node || !map || typeof map !== 'object') { skipped++; return; }
       const sid = id(conversation.conversation_id) || id(conversation.id) || node;
+      const convKey = scopeOf('ChatGPT', sid);
+      let convTs = millis(conversation.create_time ?? conversation.update_time);
       while (node) {
         if (visited.has(node) || !Object.hasOwn(map, node) || !map[node]) { skipped++; break; }
         visited.add(node);
         const { message, parent } = map[node];
+        const msgTs = millis(message?.create_time);
+        if (convTs === null && msgTs !== null) convTs = msgTs;
         if (message?.author?.role === 'user' && !message.metadata?.is_visually_hidden_from_conversation &&
             !message.metadata?.is_user_system_message && !delegated(message)) {
           add('ChatGPT', sid, message.create_time, message.content?.parts, message.id || node);
         }
         if (message?.author?.role === 'assistant' && !delegated(message)) {
-          usage?.observe(scopeOf('ChatGPT',sid), millis(message.create_time), message.metadata?.model_slug);
+          if (msgTs !== null) noteCreated(convKey, msgTs);
+          usage?.observe(convKey, msgTs, message.metadata?.model_slug);
         }
         node = id(parent);
       }
+      if (convTs !== null) noteCreated(convKey, convTs);
     }
     function record(r) {
       if (!r || typeof r !== 'object' || Array.isArray(r)) { skipped++; return; }
@@ -202,20 +285,33 @@
       const p = r.payload;
       if (r.type === 'session_meta' && p) {
         file.sid = id(p.id) || id(p.session_id);
+        if (id(p.model)) file.model = id(p.model);
         file.ignore = delegated(p);
+        const metaTs = millis(r.timestamp ?? p.timestamp);
+        const metaKey = sessionOf('Codex', scopeOf('Codex', file.sid));
+        if (file.ignore) {
+          if (metaTs !== null) noteDelegated(metaKey, metaTs);
+          else file.delegatedPending = metaKey;
+        } else if (metaTs !== null) {
+          noteCreated(metaKey, metaTs);
+        }
         return;
       }
       if (p && ['turn_context', 'turn_attribution', 'event_msg', 'response_item'].includes(r.type)) {
         const explicit = id(p.turn_id) || id(p.turnId);
         if (r.type === 'turn_context' || p.type === 'task_started') file.turn = explicit;
         const turn = explicit || file.turn;
+        if (r.type === 'turn_context' && id(p.model)) file.model = id(p.model);
         if (delegated(p) || delegated(r)) {
           if (turn) file.excluded.add(turn);
           return;
         }
+        const ts = millis(r.timestamp ?? p.timestamp);
+        const key = sessionOf('Codex', scopeOf('Codex', file.sid || p.session_id));
+        if (ts !== null) noteCreated(key, ts);
         if (usage && (r.type === 'turn_context' || p.type === 'token_count')) {
-          const key = sessionOf('Codex',scopeOf('Codex',file.sid || p.session_id));
-          usage.observe(key, millis(r.timestamp ?? p.timestamp), p.model,
+          const activeModel = id(p.model) || (p.type === 'token_count' ? file.model : '');
+          usage.observe(key, ts, activeModel,
             p.type === 'token_count' ? usage.codex(p.info) : null, null, {id:turn, excluded:file.excluded});
         }
         const primary = r.type === 'event_msg' && p.type === 'user_message';
@@ -224,50 +320,158 @@
         }
         return;
       }
-      if (delegated(r)) return;
-      if (usage && r.type === 'assistant' && r.message?.role === 'assistant' &&
-          !r.agentId && !delegated(r.message)) {
-        const key = sessionOf('Claude Code',scopeOf('Claude Code',r.sessionId));
-        usage.observe(key,millis(r.timestamp),r.message.model,usage.claude(r.message.usage),
-          id(r.message.id) ? fingerprint(id(r.message.id)) : null);
+      if (delegated(r)) {
+        const ts = millis(r.timestamp ?? r.time);
+        if (ts !== null && (r.type === 'user' || r.type === 'assistant' || r.isSidechain || r.agentId)) {
+          const tool = r.sessionId || r.type === 'user' || r.type === 'assistant' ? 'Claude Code' : 'Other';
+          const delSid = r.agentId ? (id(r.sessionId) || 'file' + file.number) + ':agent:' + id(r.agentId) : (r.sessionId ?? r.session_id);
+          noteDelegated(sessionOf(tool, scopeOf(tool, delSid)), ts);
+        }
+        return;
+      }
+      if (r.type === 'assistant' && r.message?.role === 'assistant') {
+        const ts = millis(r.timestamp);
+        if (!r.agentId && !delegated(r.message)) {
+          const key = sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId));
+          if (ts !== null) noteCreated(key, ts);
+          usage?.observe(key, ts, r.message.model, usage.claude(r.message.usage),
+            id(r.message.id) ? fingerprint(id(r.message.id)) : null);
+        } else if (r.agentId && ts !== null) {
+          noteDelegated(scopeOf('Claude Code', (id(r.sessionId) || 'file' + file.number) + ':agent:' + id(r.agentId)), ts);
+        }
       }
       if (r.type === 'user' && r.message?.role === 'user') {
+        const ts = millis(r.timestamp);
         if (!r.agentId && !r.toolUseResult && !delegated(r.message)) {
+          if (ts !== null) noteCreated(sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId)), ts);
           add('Claude Code', r.sessionId, r.timestamp, r.message.content, r.uuid ?? r.message.id);
+        } else if (!r.agentId && !delegated(r.message)) {
+          if (ts !== null) noteCreated(sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId)), ts);
+        } else if (r.agentId && ts !== null) {
+          noteDelegated(scopeOf('Claude Code', (id(r.sessionId) || 'file' + file.number) + ':agent:' + id(r.agentId)), ts);
+        }
+      } else if (r.type === 'llm.request') {
+        if (!r.agentId || r.agentId === 'main') {
+          const model = kimiModel(r.model);
+          if (model) file.model = model;
+          const ts = millis(r.time ?? r.timestamp);
+          const key = sessionOf('Kimi Code', scopeOf('Kimi Code', r.sessionId ?? file.wire));
+          if (ts !== null) {
+            noteCreated(key, ts);
+            if (model) usage?.observe(key, ts, model);
+          }
+        }
+      } else if (r.type === 'usage.record') {
+        if ((!r.agentId || r.agentId === 'main') && r.usage) {
+          file.kimiUsageSeen = true;
+          const ts = millis(r.time ?? r.timestamp);
+          const key = sessionOf('Kimi Code', scopeOf('Kimi Code', r.sessionId ?? file.wire));
+          const model = kimiModel(r.model) || file.model;
+          if (ts !== null) noteCreated(key, ts);
+          const rec = kimiUsage(r.usage);
+          const u = r.usage;
+          const dedupKey = rec && ts !== null ? fingerprint('kimi:' + ts + ':' + (u.inputOther ?? u.input_tokens ?? 0) + ':' +
+            (u.output ?? u.output_tokens ?? 0) + ':' + (u.inputCacheRead ?? u.cache_read_input_tokens ?? 0) + ':' +
+            (u.inputCacheCreation ?? u.cache_creation_input_tokens ?? 0)) : null;
+          usage?.observe(key, ts, model, rec, dedupKey);
         }
       } else if (r.type === 'agent.message.appended') {
         const m = r.message?.message, meta = r.message?.meta ?? {};
-        if (m?.role === 'assistant' && !delegated(meta)) {
-          const key = sessionOf('Kimi Code',scopeOf('Kimi Code',r.sessionId ?? meta.sessionId ?? file.wire));
-          usage?.observe(key,millis(r.time ?? meta.createdAt),meta.model ?? m.model);
-        }
-        if (m?.role === 'user' && (!meta.source || meta.source === 'input') && !delegated(meta)) {
-          add('Kimi Code', r.sessionId ?? meta.sessionId ?? file.wire, r.time ?? meta.createdAt,
-              m.content, meta.promptId ?? m.id);
+        const ts = millis(r.time ?? meta.createdAt);
+        const key = sessionOf('Kimi Code', scopeOf('Kimi Code', r.sessionId ?? meta.sessionId ?? file.wire));
+        if (delegated(meta)) {
+          if (ts !== null) noteDelegated(key, ts);
+        } else {
+          if (ts !== null) noteCreated(key, ts);
+          if (m?.role === 'assistant') {
+            const rawModel = typeof meta.model === 'string' ? meta.model :
+              (typeof meta.model?.model === 'string' ? meta.model.model : (typeof m.model === 'string' ? m.model : ''));
+            const model = kimiModel(rawModel) || file.model;
+            if (usage) {
+              const rec = !file.kimiUsageSeen && meta.usage ? kimiUsage(meta.usage) : null;
+              const u = meta.usage;
+              const dedupKey = rec ? (id(meta.messageId) ? fingerprint('kimi-msg:' + id(meta.messageId)) :
+                (ts !== null ? fingerprint('kimi-app:' + ts + ':' + (u.inputOther ?? u.input_tokens ?? 0) + ':' + (u.output ?? u.output_tokens ?? 0)) : null)) : null;
+              usage.observe(key, ts, model, rec, dedupKey);
+            }
+          }
+          if (m?.role === 'user' && (!meta.source || meta.source === 'input')) {
+            add('Kimi Code', r.sessionId ?? meta.sessionId ?? file.wire, r.time ?? meta.createdAt,
+                m.content, meta.promptId ?? m.id);
+          }
         }
       } else if (r.role === 'user' && (!r.type || r.type === 'message')) {
-        add('Other', r.sessionId ?? r.session_id, r.timestamp, r.content, r.id);
+        const ts = millis(r.timestamp);
+        const sid = r.sessionId ?? r.session_id;
+        if (ts !== null) noteCreated(sessionOf('Other', scopeOf('Other', sid)), ts);
+        add('Other', sid, r.timestamp, r.content, r.id);
+      } else if (r.role === 'assistant' && (!r.type || r.type === 'message')) {
+        const ts = millis(r.timestamp);
+        const sid = r.sessionId ?? r.session_id;
+        const key = sessionOf('Other', scopeOf('Other', sid));
+        if (ts !== null) noteCreated(key, ts);
+        if (usage && ts !== null && (r.model || r.usage)) {
+          const rec = r.usage && typeof r.usage === 'object' ? (usage.direct?.(r.usage) ?? null) : null;
+          usage.observe(key, ts, id(r.model), rec, id(r.id) ? fingerprint(id(r.id)) : null);
+        }
+      } else if ((r.type === 'system' || r.type === 'summary' || r.type === 'progress') && id(r.sessionId) && !r.agentId) {
+        const ts = millis(r.timestamp);
+        if (ts !== null) noteCreated(sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId)), ts);
       }
     }
     function json(value) {
-      if (file.ignore) return;
+      if (file.ignore) {
+        if (file.delegatedPending) {
+          for (const r of (Array.isArray(value) ? value : [value])) {
+            peekIgnoredTimestamp(r);
+            if (!file.delegatedPending) break;
+          }
+        }
+        return;
+      }
       if (Array.isArray(value)) {
         for (const r of value) {
-        if (file.ignore) break;
-        record(r);
-      }
+          if (file.ignore) {
+            if (file.delegatedPending) {
+              peekIgnoredTimestamp(r);
+              if (!file.delegatedPending) break;
+              continue;
+            }
+            break;
+          }
+          record(r);
+        }
       } else record(value);
     }
     function shards(value) {
       if (!Array.isArray(value)) { skipped++; return; }
       for (const r of value) {
-        if (r?.classification !== 'human' || delegated(r)) continue;
+        if (!r || typeof r !== 'object') continue;
         const tool = tools.get(id(r.software).toLowerCase()) ?? tools.get(id(r.runtime).toLowerCase()) ?? 'Other';
+        const scope = scopeOf(tool, r.sessionId);
+        const sessionKey = sessionOf(tool, scope);
+        const ts = millis(r.timestamp);
+        const isDel = r.classification === 'delegated' || delegated(r);
+        if (ts !== null) {
+          if (isDel) noteDelegated(sessionKey, ts);
+          else noteCreated(sessionKey, ts);
+        }
+        if (usage && !isDel && ts !== null && (r.model || r.usage || r.tokens || r.total_tokens || r.inputTokens || r.outputTokens)) {
+          const rec = r.usage && typeof r.usage === 'object'
+            ? (usage.direct?.(r.usage) ?? null)
+            : ((r.tokens || r.total_tokens || r.inputTokens || r.outputTokens) ? (usage.direct?.(r) ?? null) : null);
+          usage.observe(sessionKey, ts, id(r.model), rec, id(r.id) ? fingerprint('shard:' + id(r.id)) : null);
+        }
+        if (r.classification !== 'human' || delegated(r)) continue;
         add(tool, r.sessionId, r.timestamp, r.text, r.id, null, r);
       }
     }
     function line(raw) {
-      if (file.ignore || typeof raw !== 'string') return;
+      if (file.ignore) {
+        if (file.delegatedPending && typeof raw === 'string') peekIgnoredTimestamp(raw);
+        return;
+      }
+      if (typeof raw !== 'string') return;
       let text = raw.trim();
       if (!text) return;
       // Legacy monthly shards are JS assignments. Only the JSON literal is read.
@@ -285,11 +489,15 @@
     function finish() {
       flush();
       events.sort((a, b) => a.ts - b.ts);
-      usage?.attach(sessions,events);
-      return { events, skipped, duplicates };
+      const usageSummary = usage?.attach(sessions, events) || null;
+      lastMeta = buildMeta(usageSummary);
+      Object.defineProperty(events, META_KEY, { value: lastMeta, enumerable: false, configurable: true });
+      const result = { events, skipped, duplicates };
+      Object.defineProperty(result, 'meta', { value: lastMeta, enumerable: false, configurable: true });
+      return result;
     }
     startFile();
-    return { startFile, line, json, finish, suggestion };
+    return { startFile, line, json, finish, suggestion, meta: () => lastMeta ?? buildMeta(usage?.summary?.()) };
   }
   globalThis.WrappedParser = Object.freeze({ create });
 })();

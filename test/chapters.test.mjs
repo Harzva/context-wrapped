@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import '../docs/pricing.js';
 import '../docs/themes.js';
 import '../docs/chapters.js';
 import '../docs/example.js';
@@ -102,4 +103,97 @@ test('five skins keep the same words at the same baselines through beats and cut
       assert.equal(draw(1000).scene,full.length-1);
     }
   } finally { delete globalThis.ringTraces; }
+});
+
+test('upgraded chapters showcase multi-model diversity, LiteLLM valuation, scale volume, and sanitize hostile strings', () => {
+  globalThis.ringTraces = () => () => {};
+  try {
+    const canvas = recorder();
+    const draw = create(canvas, author, true);
+    const textsFor = sceneName => {
+      const idx = full.indexOf(sceneName);
+      assert.ok(idx >= 0, `missing scene ${sceneName}`);
+      canvas.calls.length = 0;
+      draw((idx * 128 + 16) / 30);
+      return canvas.calls.map(c => String(c[0][0])).join(' | ');
+    };
+
+    const coverText = textsFor('cover');
+    assert.match(coverText, /3,818/);
+    assert.match(coverText, /906\.7 万字/);
+
+    const modelText = textsFor('model');
+    assert.match(modelText, /gpt-6\.2-sol/);
+    assert.match(modelText, /gpt-6-astra/);
+    assert.match(modelText, /gpt-6\.1-sol/);
+    assert.match(modelText, /\$21,574|LiteLLM/);
+
+    const tokenText = textsFor('tokens');
+    assert.match(tokenText, /654\.78 亿/);
+    assert.match(tokenText, /\$21,574/);
+    assert.match(tokenText, /¥15\.64 万/);
+
+    const finaleText = textsFor('finale');
+    assert.match(finaleText, /3,818/);
+    assert.match(finaleText, /\$21,574/);
+
+    // Local report with >5 distinct models must report true unique modelTotalCount (not capped at 5)
+    const eightModels = [
+      'gpt-5.4', 'gpt-5.3-codex', 'claude-opus-4-6', 'claude-sonnet-4-5',
+      'gemini-2.5-pro', 'kimi-k2.5', 'deepseek-chat', 'qwen3-coder-plus'
+    ].map((name, i) => ({ name, count: 10 - i, tokens: (10 - i) * 100_000 }));
+    const localMulti = {
+      ...author,
+      archive: undefined,
+      insights: {
+        ...author.insights,
+        models: eightModels,
+        modelSessions: 30,
+        tokenSessions: 30,
+        tokens: eightModels.reduce((s, m) => s + m.tokens, 0),
+        peakTokens: 1_000_000
+      }
+    };
+    const multiCanvas = recorder();
+    const drawMulti = create(multiCanvas, localMulti, false);
+    const multiPlan = plan(localMulti);
+    const modelIdx = multiPlan.scenes.indexOf('model');
+    assert.ok(modelIdx >= 0);
+    multiCanvas.calls.length = 0;
+    drawMulti((modelIdx * 128 + 16) / 30);
+    const multiModelText = multiCanvas.calls.map(c => String(c[0][0])).join(' | ');
+    assert.match(multiModelText, /8/);
+    assert.match(multiModelText, /除前 5 外，还有其余 3 款模型参与协作。/);
+
+    // Hostile/private model names & signature paths must NEVER reach fillText
+    const hostile = {
+      ...author,
+      byline: '/Users/alice/evil',
+      signature: { phrase: '/Users/alice/secret-phrase', count: 99, sessions: 5 },
+      archive: {
+        ...author.archive,
+        model: '/Users/alice/private-model',
+        models: [
+          { name: '/Users/alice/private-model', sessions: 100, tokens: 1_000_000 },
+          { name: 'sk-1234567890abcdef12345', sessions: 50, tokens: 500_000 },
+          { name: 'https://evil.example/model', sessions: 20, tokens: 200_000 },
+          { name: 'unknown-private-corp-model', sessions: 10, tokens: 100_000 },
+          { name: 'gpt-5.4', sessions: 5, tokens: 50_000 }
+        ]
+      }
+    };
+    const safeCanvas = recorder();
+    const drawHostile = create(safeCanvas, hostile, false);
+    const planHostile = plan(hostile);
+    let renderedAll = '';
+    for (let i = 0; i < planHostile.scenes.length; i++) {
+      safeCanvas.calls.length = 0;
+      drawHostile((i * 128 + 16) / 30);
+      renderedAll += ' ' + safeCanvas.calls.map(c => String(c[0][0])).join(' ');
+    }
+    assert.match(renderedAll, /gpt-5\.4/);
+    assert.doesNotMatch(renderedAll, /\/Users\/alice|private-model|sk-1234567890|evil\.example|unknown-private-corp|secret-phrase/);
+  } finally {
+    delete globalThis.ringTraces;
+  }
 });

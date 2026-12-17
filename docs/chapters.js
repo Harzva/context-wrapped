@@ -109,18 +109,224 @@
     model:'常用模型', tokens:'Token 用量', months:'月度轨迹', calendar:'忙碌时刻', depth:'多轮跟进',
     radar:'协作画像', advice:'下次试试', finale:'年度分享卡'
   };
-  const modelNames = new Set(['GPT','Claude','Kimi','Gemini','DeepSeek','Qwen','GLM','Grok','Llama']);
+  const modelNames = new Set(['GPT','Claude','Kimi','Gemini','DeepSeek','Qwen','GLM','Grok','Llama','Hunyuan']);
+  const ALLOWED_FAMILIES = new Set(['GPT','Claude','Gemini','Kimi','DeepSeek','Qwen','GLM','Grok','Llama','Hunyuan','Other']);
+  const MODEL_PROVIDERS = new Set([
+    'openrouter','litellm','openai','anthropic','google','gemini','models','vertex_ai','vertex',
+    'moonshot','moonshotai','kimi','kimi-code','deepseek','deepseek-ai','qwen','qwen-vip',
+    'dashscope','alibaba','aliyun-token-plan','zai','zai-org','zhipu','zhipuai','bigmodel','thudm',
+    'xai','x-ai','meta','meta-llama','hunyuan','tencent','mistral','mistralai','minimax',
+    'volcengine','doubao','bytedance','bedrock','azure','together','together_ai','groq',
+    'fireworks','fireworks_ai','perplexity','cohere','cloudflare','ollama','lmstudio','vllm',
+    'github','copilot','nvidia','microsoft','amazon','stepfun','01-ai','baichuan','baidu',
+    'iflytek','sensetime','nousresearch','allenai','magpie','codex','zcode','opencode-go',
+    'opencode','coding','custom','proxy'
+  ]);
+  const KNOWN_MODEL_RE = /^(?:gpt[-.]?\d|chatgpt|o[134](?:[-.]|$)|codex(?:[-.]|$)|claude(?:[-.\d]|$)|gemini(?:[-.\d]|$)|(?:kimi|moonshot|k3(?:\.\d)?)(?:[-.\d]|$)|deepseek(?:[-.\d]|$)|(?:qwen|qwq|qvq)(?:[-.\d]|$)|(?:glm|chatglm|codegeex)(?:[-.\d]|$)|grok(?:[-.\d]|$)|(?:llama|codellama)(?:[-.\d]|$)|(?:hy\d|hunyuan)(?:[-.\d]|$)|minimax(?:[-.\d]|$)|(?:mistral|codestral|devstral)(?:[-.\d]|$)|doubao(?:[-.\d]|$)|space-bunny$)/i;
+  const SECRET_MODEL_RE = /(?:^|[_:/-])(?:sk|pk|gh[pousr]|glpat|xox[baprs]|aiza|bearer)[_-]?[a-z0-9]{8,}/i;
+  const UUID_MODEL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const PRIVATE_PATH_RE = /(?:^|[/\\])(?:Users|Volumes|home|private|etc|var|tmp)(?:[/\\]|$)/i;
+
+  function safeModelName(raw) {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 64) return null;
+    if (/[\s\u0000-\u001f\u007f<>'"\\@?#&=]/.test(trimmed)) return null;
+    if (trimmed.includes('://') || trimmed.includes('..') || /^[/.~]/.test(trimmed) || PRIVATE_PATH_RE.test(trimmed)) return null;
+    if (SECRET_MODEL_RE.test(trimmed) || UUID_MODEL_RE.test(trimmed) || /\d{10,}/.test(trimmed) || /[a-f0-9]{32,}/i.test(trimmed)) return null;
+    if (modelNames.has(trimmed)) return trimmed;
+    const P = globalThis.WrappedPricing;
+    if (P?.cleanModel) {
+      const clean = P.cleanModel(trimmed);
+      if (!clean || (P.isKnown && !P.isKnown(trimmed))) return null;
+      return clean.length <= 32 ? clean : clean.slice(0, 31) + '…';
+    }
+    let s = trimmed;
+    for (let i = 0; i < 2; i++) {
+      const idx = s.indexOf('/');
+      if (idx <= 0) break;
+      if (!MODEL_PROVIDERS.has(s.slice(0, idx).toLowerCase())) return null;
+      s = s.slice(idx + 1);
+    }
+    if (!s || s.includes('/')) return null;
+    s = s.toLowerCase().replace(/^(?:anthropic|meta|amazon|mistral|cohere|deepseek|ai21)\.(?=[a-z0-9])/, '');
+    if (!/^[a-z0-9][a-z0-9._-]{0,47}$/i.test(s) || !KNOWN_MODEL_RE.test(s)) return null;
+    return s.length <= 32 ? s : s.slice(0, 31) + '…';
+  }
+
+  function safeFamily(raw, cleanedName) {
+    if (typeof raw === 'string' && ALLOWED_FAMILIES.has(raw.trim())) return raw.trim();
+    if (globalThis.WrappedPricing?.family) return globalThis.WrappedPricing.family(cleanedName);
+    return 'Other';
+  }
+
+  function safeModels(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const P = globalThis.WrappedPricing;
+    const rows = [];
+    for (const item of rawList.slice(0, 80)) {
+      if (!item || typeof item !== 'object' || item.isOther) continue;
+      const rawName = typeof item.name === 'string' ? item.name.trim() : (typeof item.model === 'string' ? item.model.trim() : '');
+      const name = safeModelName(rawName);
+      if (!name) continue;
+      const count = Math.max(0, integer(item.sessions ?? item.count));
+      const inT = Math.max(0, Math.round(num(item.inputTokens)));
+      const outT = Math.max(0, Math.round(num(item.outputTokens)));
+      const crT = Math.max(0, Math.round(num(item.cacheReadTokens)));
+      const cwT = Math.max(0, Math.round(num(item.cacheWriteTokens)));
+      const splitSum = inT + outT + crT + cwT;
+      const tok = Math.max(Math.max(0, Math.round(num(item.tokens))), splitSum);
+      if (count === 0 && tok === 0) continue;
+
+      let est = null;
+      if (P?.estimate && !modelNames.has(rawName)) {
+        if (splitSum > 0 && tok > splitSum) {
+          const estSplit = P.estimate({ model: rawName, tokens: splitSum, inputTokens: inT, outputTokens: outT, cacheReadTokens: crT, cacheWriteTokens: cwT });
+          const estRest = P.estimate({ model: rawName, tokens: tok - splitSum });
+          est = {
+            ...estSplit,
+            actualUsd: estSplit.actualUsd + estRest.actualUsd,
+            listUsd: estSplit.listUsd + estRest.listUsd,
+            basis: estSplit.matched ? 'estimated' : 'unpriced'
+          };
+        } else {
+          est = P.estimate({ model: rawName, tokens: tok, inputTokens: inT, outputTokens: outT, cacheReadTokens: crT, cacheWriteTokens: cwT });
+        }
+      }
+
+      const free = Boolean(item.free || est?.free);
+      const matched = Boolean(est?.matched);
+      let actualUsd = est ? Math.max(0, num(est.actualUsd)) : Math.max(0, num(item.costUsd ?? item.usd));
+      let listUsd = est ? Math.max(0, num(est.listUsd)) : Math.max(actualUsd, num(item.listUsd));
+      if (!matched && num(item.costUsd ?? item.usd) > 0) {
+        actualUsd = free ? 0 : Math.max(0, num(item.costUsd ?? item.usd));
+        listUsd = Math.max(actualUsd, num(item.listUsd));
+      }
+      if (free) actualUsd = 0;
+
+      const rawBasis = typeof item.basis === 'string' && /^(?:exact|estimated|unpriced)$/.test(item.basis) ? item.basis : null;
+      const basis = est?.basis || rawBasis || (splitSum > 0 ? 'exact' : tok > 0 ? 'estimated' : 'unpriced');
+      rows.push({
+        name,
+        family: safeFamily(item.family || est?.family, name),
+        count,
+        tokens: tok,
+        inputTokens: inT,
+        outputTokens: outT,
+        cacheReadTokens: crT,
+        cacheWriteTokens: cwT,
+        actualUsd,
+        listUsd,
+        free,
+        basis
+      });
+    }
+    rows.sort((a, b) => (b.tokens - a.tokens) || (b.count - a.count) || a.name.localeCompare(b.name));
+    return rows;
+  }
+
   function details(report) {
-    const x = report.insights || {}, original = report.archive;
-    const model = original && /^[a-z0-9.-]{1,24}$/i.test(original.model || '')
-      ? {name:original.model,count:original.modelCount} : safeList(x.models,modelNames,1,1)[0];
-    const modelSessions = original?.withModel ?? x.modelSessions;
-    const tokenSessions = original?.withTokens ?? x.tokenSessions;
-    const tokens = original?.tokens ?? x.tokens, peakTokens = original?.peak ?? x.peakTokens;
+    const x = report.insights && typeof report.insights === 'object' ? report.insights : {};
+    const original = report.archive && typeof report.archive === 'object' ? report.archive : null;
+    const P = globalThis.WrappedPricing;
+    const fx = P?.FX_CNY || 7.25;
+
+    const rawSource = original
+      ? (Array.isArray(original.models) && original.models.length
+        ? original.models
+        : (original.model ? [{ name: original.model, count: original.modelCount }] : []))
+      : (Array.isArray(x.models) ? x.models : []);
+    const models = safeModels(rawSource);
+
+    const topModels = [];
+    const seenNames = new Set();
+    for (const row of models) {
+      if (seenNames.has(row.name)) continue;
+      seenNames.add(row.name);
+      if (topModels.length < 5) topModels.push(row);
+    }
+
+    const model = topModels[0] || null;
+    const leadBySessions = models.slice().sort((a, b) => (b.count - a.count) || (b.tokens - a.tokens))[0] || null;
+    const modelTotalCount = Math.max(seenNames.size, Math.max(0, integer(original?.modelTotalCount)));
+    const modelSessions = Math.max(0, integer(original?.withModel ?? x.modelSessions));
+    const tokenSessions = Math.max(0, integer(original?.withTokens ?? x.tokenSessions));
+    const summedTokens = models.reduce((s, m) => s + m.tokens, 0);
+    const tokens = Math.max(0, Math.round(num(original?.tokens ?? x.tokens))) || summedTokens;
+    const peakTokens = Math.max(0, Math.round(num(original?.peak ?? original?.peakTokens ?? x.peakTokens)));
+
+    const splitIn = models.reduce((s, m) => s + m.inputTokens, 0);
+    const splitOut = models.reduce((s, m) => s + m.outputTokens, 0);
+    const splitCr = models.reduce((s, m) => s + m.cacheReadTokens, 0);
+    const splitCw = models.reduce((s, m) => s + m.cacheWriteTokens, 0);
+    const tbSrc = original?.tokenBreakdown || x.tokenBreakdown;
+    const tbCr = Math.max(0, Math.round(num(tbSrc?.cacheRead ?? tbSrc?.cacheReadTokens))) || splitCr;
+    const tbIn = Math.max(0, Math.round(num(tbSrc?.input ?? tbSrc?.inputTokens))) || splitIn;
+    const tbOut = Math.max(0, Math.round(num(tbSrc?.output ?? tbSrc?.outputTokens))) || splitOut;
+    const tbCw = Math.max(0, Math.round(num(tbSrc?.cacheWrite ?? tbSrc?.cacheWriteTokens))) || splitCw;
+    const tbTotal = tbCr + tbIn + tbOut + tbCw;
+
+    let tokenMix = null;
+    if (tbTotal > 0) {
+      tokenMix = { exact: true, cacheRead: tbCr, input: tbIn, output: tbOut, cacheWrite: tbCw, total: tbTotal };
+    } else if (original?.empiricalMix && num(original.empiricalMix.sampleTokens) > 0) {
+      const emp = original.empiricalMix;
+      const eCr = Math.max(0, num(emp.cacheRead));
+      const eIn = Math.max(0, num(emp.input));
+      const eOut = Math.max(0, num(emp.output));
+      const eCw = Math.max(0, num(emp.cacheWrite));
+      const eSum = eCr + eIn + eOut + eCw;
+      if (eSum > 0) {
+        tokenMix = {
+          exact: false,
+          cacheRead: eCr,
+          input: eIn,
+          output: eOut,
+          cacheWrite: eCw,
+          total: eSum,
+          sampleTokens: Math.round(num(emp.sampleTokens)),
+          toolsCount: Math.max(0, integer(emp.toolsCount))
+        };
+      }
+    }
+
+    const summedActualUsd = models.reduce((s, m) => s + m.actualUsd, 0);
+    const summedListUsd = models.reduce((s, m) => s + m.listUsd, 0);
+    const totalCostUsd = summedActualUsd > 0 ? summedActualUsd : Math.max(0, num(original?.totalCostUsd ?? x.totalCostUsd));
+    const totalListUsd = summedListUsd > 0 ? summedListUsd : Math.max(totalCostUsd, num(original?.totalListUsd ?? x.totalListUsd));
+    const displayUsd = totalCostUsd > 0 ? totalCostUsd : totalListUsd;
+    const displayCny = displayUsd * fx;
+    const exactCount = models.filter(m => m.tokens > 0 && !m.free && m.basis === 'exact').length;
+    const estimatedCount = models.filter(m => m.tokens > 0 && !m.free && m.basis === 'estimated').length;
+    const costBasisNote = totalCostUsd <= 0 && totalListUsd > 0
+      ? '免费档 API 等价参考'
+      : (exactCount > 0 && estimatedCount === 0
+        ? '实测输入/缓存/输出拆分'
+        : (exactCount > 0 && estimatedCount > 0 ? '实测拆分 + 缓存估算' : '按实测缓存比例折算'));
+
+    const createdSessions = Math.max(
+      Math.max(0, integer(report.sessions)),
+      Math.max(0, integer(original?.totalSessions ?? original?.sessions ?? report.createdSessions ?? x.createdSessions))
+    );
+    const totalChars = Math.max(0, Math.round(num(x.totalChars ?? original?.totalChars ?? report.totalChars)));
+    const totalWords = Math.max(0, Math.round(num(x.totalWords ?? original?.totalWords ?? report.totalWords)));
+    const avgLength = Math.max(0, Math.round(num(x.avgLength))) || (totalChars > 0 && report.total > 0 ? Math.round(totalChars / num(report.total)) : 0);
+
+    const rawSourceName = original?.pricingSource || x.pricingSource || P?.source || 'LiteLLM';
+    const pricingSource = typeof rawSourceName === 'string' && /^[a-z0-9 ._-]{1,24}$/i.test(rawSourceName.trim()) ? rawSourceName.trim() : 'LiteLLM';
+    const rawDate = original?.pricingDate || x.pricingDate || P?.updated || '2026-12';
+    const pricingDate = typeof rawDate === 'string' && /^20\d{2}-\d{2}$/.test(rawDate.trim()) ? rawDate.trim() : '2026-12';
+
     const words = (x.wordCloud || []).filter(w=>w.count>=2 && /^[\p{Script=Han}a-z0-9]{1,18}$/iu.test(w.name));
     const radar = x.radar?.length===8 ? x.radar : [];
-    return {words,radar,model,modelSessions,tokenSessions,tokens,peakTokens,
-      archive:original?.sessions, tips:tips(report)};
+    return {
+      words, radar, model, models, topModels, leadBySessions, modelTotalCount,
+      modelSessions, tokenSessions, tokens, peakTokens, tokenMix,
+      totalCostUsd, totalListUsd, displayUsd, displayCny, costBasisNote, fx,
+      pricingSource, pricingDate,
+      createdSessions, totalChars, totalWords, avgLength,
+      archive: original?.sessions, tips: tips(report)
+    };
   }
   function plan(report) {
     const view = makeView(report), d = details(report);
@@ -175,8 +381,34 @@
       return {name,count,r:count/peak,x:Math.cos(a)*radius,y:Math.sin(a)*radius};
     });
   }
-  const tokenLabel = n => n>=1e8 ? (n/1e8).toFixed(2)+' 亿' : n>=1e4 ? (n/1e4).toFixed(1)+' 万' : fmt(n);
-  const ratio = (n,d) => n>0 && n/d<.0005 ? '不到 0.1%' : fmt(n/d*100)+'%';
+  const tokenLabel = n => {
+    const v = Math.max(0, num(n));
+    if (globalThis.WrappedPricing?.formatTokens) return globalThis.WrappedPricing.formatTokens(v);
+    return v>=1e8 ? (v/1e8).toFixed(2)+' 亿' : v>=1e4 ? (v/1e4).toFixed(1)+' 万' : fmt(v);
+  };
+  const charsLabel = n => {
+    const v = Math.max(0, num(n));
+    return v >= 1e4 ? (v / 1e4).toFixed(1) + ' 万字' : fmt(Math.round(v)) + ' 字';
+  };
+  const usdLabel = n => {
+    const v = Math.max(0, num(n));
+    if (globalThis.WrappedPricing?.formatUsd) return globalThis.WrappedPricing.formatUsd(v);
+    if (v <= 0) return '$0';
+    if (v < 0.01) return '<$0.01';
+    return v < 1000 ? '$' + v.toFixed(2) : '$' + Math.round(v).toLocaleString('en-US');
+  };
+  const cnyLabel = n => {
+    const v = Math.max(0, num(n));
+    if (globalThis.WrappedPricing?.formatCny) return globalThis.WrappedPricing.formatCny(v);
+    if (v <= 0) return '¥0';
+    if (v < 0.1) return '<¥0.1';
+    if (v < 100) return '¥' + v.toFixed(2);
+    return v >= 1e4 ? '¥' + (v / 1e4).toFixed(2) + ' 万' : '¥' + Math.round(v).toLocaleString('zh-CN');
+  };
+  const ratio = (n,d) => {
+    if (!(d > 0) || !(n > 0)) return '0%';
+    return n/d<.0005 ? '不到 0.1%' : fmt(n/d*100)+'%';
+  };
 
 
   function create(canvas, report, isDemo) {
@@ -371,11 +603,13 @@
       const colW = totalW / items.length;
       items.forEach((item, i) => {
         const x = left + i * colW;
+        const pad = i ? 20 : 0;
+        const maxW = Math.max(140, colW - pad - 12);
         if (i) {
           ctx.save(); ctx.strokeStyle = C.line; ctx.globalAlpha = .8; ctx.beginPath(); ctx.moveTo(x, y - 50); ctx.lineTo(x, y + 15); ctx.stroke(); ctx.restore();
         }
-        fitText(ctx, item.value, x + (i ? 20 : 0), y, 156, options.valueSize ?? 34, 21, item.color ?? C.ink, 600, 'left');
-        text(ctx, item.label, x + (i ? 20 : 0), y + 31, 21, C.muted, 450);
+        fitText(ctx, item.value, x + pad, y, maxW, options.valueSize ?? 34, 20, item.color ?? C.ink, 600, 'left');
+        fitText(ctx, item.label, x + pad, y + 31, maxW, 21, 16, C.muted, 450, 'left');
       });
     }
 
@@ -383,14 +617,33 @@
       chapter(ctx, `${view.year} · 年度协作年轮`, progress);
       text(ctx, '我和 AI 的', 72, 272, 67, C.ink, 600, 'left');
       text(ctx, '一年。', 72, 350, 67, C.ink, 600, 'left');
-      text(ctx, `${fmt(view.sessions)} 场对话 · ${fmt(view.total)} 条输入`, 74, 401, 26, C.muted, 500);
-      drawWheel(ctx, view, seconds, 360, 731, .93, true, 1);
-      drawStatsRow(ctx, [
-        {value: fmt(view.days), label: '活跃日', color: C.aqua},
-        {value: fmt(view.streak), label: '最长连续天数', color: C.orchid},
-        {value: fmt(view.longest), label: '最长单场输入', color: C.ink}
-      ], 1065, {valueSize: 38});
-
+      const hasScale = view.createdSessions > view.sessions || view.totalChars > 0;
+      const subtitle = view.createdSessions > view.sessions && view.totalChars > 0
+        ? `${fmt(view.total)} 条输入 · ${charsLabel(view.totalChars)} · ${fmt(view.sessions)} 场文字对话`
+        : (view.totalChars > 0
+          ? `${fmt(view.sessions)} 场对话 · ${fmt(view.total)} 条输入 · ${charsLabel(view.totalChars)}`
+          : `${fmt(view.sessions)} 场对话 · ${fmt(view.total)} 条输入`);
+      fitText(ctx, subtitle, 74, 401, 574, hasScale ? 25 : 26, 17, C.muted, 500);
+      drawWheel(ctx, view, seconds, 360, hasScale ? 718 : 731, hasScale ? .89 : .93, true, 1);
+      if (hasScale) {
+        drawStatsRow(ctx, [
+          {value: fmt(view.createdSessions), label: view.createdSessions > view.sessions ? '总建会话' : '场会话', color: C.aqua},
+          view.totalChars > 0
+            ? {value: charsLabel(view.totalChars), label: '用户输入', color: C.orchid}
+            : {value: fmt(view.sessions), label: '文字会话', color: C.orchid},
+          {value: fmt(view.streak) + ' 天', label: '最长连续', color: C.ink}
+        ], 1054, {valueSize: 36});
+        const parts = [`最长单场 ${fmt(view.longest)} 轮`];
+        if (view.avgLength > 0) parts.push(`均条 ${fmt(view.avgLength)} 字`);
+        if (view.totalChars >= 50000) parts.push(`≈ ${(view.totalChars / 100000).toFixed(1)} 本 10 万字长篇`);
+        fitText(ctx, parts.join(' · '), 72, 1140, 576, 21, 16, C.muted, 450);
+      } else {
+        drawStatsRow(ctx, [
+          {value: fmt(view.days), label: '活跃日', color: C.aqua},
+          {value: fmt(view.streak), label: '最长连续天数', color: C.orchid},
+          {value: fmt(view.longest), label: '最长单场输入', color: C.ink}
+        ], 1065, {valueSize: 38});
+      }
     }
 
     function quoteLines(phrase, ctx, maxWidth, size) {
@@ -578,14 +831,24 @@
       const heading=quote && [...quote].length<=20 ? '「'+quote+'」' : view.topPhrase ? '「'+view.topPhrase.name+'」' : '明年，我们接着聊。';
       text(ctx, view.year+' 年，留给自己的一句话', 72, 275, 35, C.muted, 550);
       fitText(ctx,heading,61,370,600,63,24,C.ink,640);
-      drawWheel(ctx, view, seconds, 360, 689, .88, true, 1);
+      drawWheel(ctx, view, seconds, 360, 684, .86, true, 1);
+      const thirdStat = view.displayUsd > 0
+        ? {value: usdLabel(view.displayUsd), label: view.pricingSource + ' 估值', color: C.ink}
+        : (view.totalChars > 0
+          ? {value: charsLabel(view.totalChars), label: '用户输入', color: C.ink}
+          : {value: fmt(view.streak), label: '最长连续天数', color: C.ink});
       drawStatsRow(ctx, [
         {value: fmt(view.total), label: '条输入', color: C.aqua},
-        {value: fmt(view.sessions), label: '场会话', color: C.orchid},
-        {value: fmt(view.streak), label: '最长连续天数', color: C.ink}
-      ], 1032, {valueSize: 41});
-      const summary=[view.topTool?.name,view.topIntent?.name,view.topTopic?.name].filter(Boolean);
-      if (summary.length) fitText(ctx,summary.join('   /   '),72,1141,575,27,20,C.aqua,550);
+        {value: fmt(view.createdSessions), label: view.createdSessions > view.sessions ? '总建会话' : '场会话', color: C.orchid},
+        thirdStat
+      ], 1026, {valueSize: 39});
+      const summary=[
+        view.totalChars > 0 && view.displayUsd > 0 ? charsLabel(view.totalChars) : null,
+        view.topTool?.name,
+        view.topIntent?.name,
+        view.topTopic?.name
+      ].filter(Boolean);
+      if (summary.length) fitText(ctx,summary.join('   /   '),72,1138,575,25,18,C.aqua,550);
     }
 
     function drawCloud(ctx,v,t,p) {
@@ -629,43 +892,250 @@
 
     function drawModel(ctx,v,t,p) {
       chapter(ctx, '常用模型',p);
-      text(ctx,v.archive?'最常出现的模型':'最常出现的模型系列',72,280,40,C.ink,550);
-      fitText(ctx,v.model.name,70,392,578,83,34,C.aqua,650);
-      const x=360,y=704;
-      circle(ctx,x,y,245,C.bg,.9,0,true);
-      for(let i=0;i<44;i++) {
-        const radius=115+i*3;
-        circle(ctx,x,y,radius,C.line,.7,1.2);
-        const start=t*1.1+i*.013;
-        for (const a of [start,start+Math.PI]) {
-          ctx.save(); ctx.globalAlpha=.32+.4*Math.pow(Math.sin(i*.086),2);
-          ctx.beginPath(); ctx.arc(x,y,radius,a,a+.36+.22*Math.sin(i*.07));
-          ctx.strokeStyle=i<22?C.orchid:C.aqua;ctx.lineWidth=1.9;ctx.stroke();ctx.restore();
+      const top = v.topModels || (v.model ? [v.model] : []);
+      if (top.length < 2) {
+        const solo = top[0] || v.model;
+        text(ctx,v.archive?'最常出现的模型':'最常出现的模型系列',72,280,40,C.ink,550);
+        fitText(ctx,solo.name,70,392,578,83,34,C.aqua,650);
+        const x=360,y=704;
+        circle(ctx,x,y,245,C.bg,.9,0,true);
+        for(let i=0;i<44;i++) {
+          const radius=115+i*3;
+          circle(ctx,x,y,radius,C.line,.7,1.2);
+          const start=t*1.1+i*.013;
+          for (const a of [start,start+Math.PI]) {
+            ctx.save(); ctx.globalAlpha=.32+.4*Math.pow(Math.sin(i*.086),2);
+            ctx.beginPath(); ctx.arc(x,y,radius,a,a+.36+.22*Math.sin(i*.07));
+            ctx.strokeStyle=i<22?C.orchid:C.aqua;ctx.lineWidth=1.9;ctx.stroke();ctx.restore();
+          }
         }
+        circle(ctx,x,y,108,C.aqua,1,0,true);
+        fitText(ctx,fmt(solo.count),x,y+10,176,61,26,C.bg,650,'center');
+        text(ctx,'场会话',x,y+52,24,C.bg,600,'center');
+        fitText(ctx,fmt(v.modelSessions)+' 场有模型记录，其中 '+ratio(solo.count,v.modelSessions)+' 用过它。',72,1042,576,30,22,C.ink,550);
+        const soloNote = v.displayUsd > 0
+          ? `${v.pricingSource} 估值 ${usdLabel(v.displayUsd)}（约 ${cnyLabel(v.displayCny)}） · 共 ${fmt(v.createdSessions)} 场会话。`
+          : (v.archive ? '原档共 ' + fmt(v.createdSessions) + ' 场，含没有文字的会话。' : '同一场会话可能用到多个系列。');
+        fitText(ctx,soloNote,72,1103,580,24,18,C.muted,450);
+        return;
       }
-      circle(ctx,x,y,108,C.aqua,1,0,true);
-      fitText(ctx,fmt(v.model.count),x,y+10,176,61,26,C.bg,650,'center');
-      text(ctx,'场会话',x,y+52,24,C.bg,600,'center');
-      fitText(ctx,fmt(v.modelSessions)+' 场有模型记录，其中 '+ratio(v.model.count,v.modelSessions)+' 用过它。',72,1042,576,30,22,C.ink,550);
-      fitText(ctx,v.archive?'原档共 '+fmt(v.archive)+' 场，含没有文字的会话。':'同一场会话可能用到多个系列。',72,1103,580,24,20,C.muted,450);
+
+      const useTokens = top.some(m => m.tokens > 0);
+      const lead = top[0];
+      const palette = [C.aqua, C.orchid, C.violet, C.ring[4] || C.pale, C.muted];
+      const maxMetric = Math.max(1, ...top.map(m => useTokens ? m.tokens : m.count));
+      const totalMetric = useTokens ? Math.max(1, v.tokens) : Math.max(1, v.modelSessions);
+
+      text(ctx, v.archive ? '原档全景 · 多模型协作' : '本机实测 · 多模型协作', 72, 254, 22, C.muted, 550);
+      fitText(ctx, lead.name, 70, 326, 352, 56, 26, C.aqua, 650);
+      fitText(
+        ctx,
+        useTokens && lead.tokens > 0
+          ? `用量居首 · ${tokenLabel(lead.tokens)} Token`
+          : `出场居首 · ${fmt(lead.count)} 场会话`,
+        72, 374, 356, 23, 17, C.ink, 520
+      );
+      fitText(
+        ctx,
+        v.leadBySessions && v.leadBySessions.name !== lead.name
+          ? `场次最多 · ${v.leadBySessions.name}（${fmt(v.leadBySessions.count)} 场）`
+          : `${fmt(v.modelSessions)} / ${fmt(v.createdSessions)} 场有模型记录`,
+        72, 412, 360, 20, 15, C.muted, 480
+      );
+      fitText(
+        ctx,
+        v.displayUsd > 0
+          ? `${v.pricingSource} 估值 ${usdLabel(v.displayUsd)} · 约 ${cnyLabel(v.displayCny)}`
+          : `共识别 ${fmt(v.modelTotalCount)} 款模型`,
+        72, 448, 362, 20, 15, v.displayUsd > 0 ? C.orchid : C.muted, 560
+      );
+
+      // Compact multi-ring kinetic orbital vinyl disc on the right.
+      const cx = 548, cy = 342;
+      circle(ctx, cx, cy, 98, C.bg, .92, 0, true);
+      top.forEach((row, i) => {
+        const radius = 92 - i * 9;
+        const share = (useTokens ? row.tokens : row.count) / totalMetric;
+        const color = palette[i % palette.length];
+        circle(ctx, cx, cy, radius, C.line, .44, 1);
+        const sweep = clamp(.42 + share * 4.8, .44, Math.PI * 1.72);
+        const speed = (.78 - i * .1) * (i % 2 ? -1 : 1);
+        const start = t * speed + i * 1.3 - Math.PI / 2;
+        const end = start + sweep;
+        ctx.save();
+        ctx.globalAlpha = .92;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, start, end);
+        ctx.stroke();
+        ctx.restore();
+        circle(ctx, cx + Math.cos(end) * radius, cy + Math.sin(end) * radius, 3.2, color, 1, 0, true);
+      });
+      circle(ctx, cx, cy, 45, C.bg, 1, 0, true);
+      circle(ctx, cx, cy, 45, C.aqua, .85, 1.3);
+      fitText(ctx, fmt(v.modelTotalCount), cx, cy + 4, 72, 34, 20, C.ink, 650, 'center');
+      text(ctx, '款模型', cx, cy + 27, 15, C.muted, 520, 'center');
+
+      rule(ctx, 72, 484, 648, C.line, .6);
+
+      top.forEach((row, i) => {
+        const y = 532 + i * 96;
+        const color = palette[i % palette.length];
+        const metric = useTokens ? row.tokens : row.count;
+        text(ctx, String(i + 1).padStart(2, '0'), 72, y, 20, C.quiet, 600);
+        fitText(ctx, row.name, 108, y, 290, 25, 17, C.ink, 600);
+        const metricText = useTokens && row.tokens > 0
+          ? `${tokenLabel(row.tokens)}${row.count > 0 ? ' · ' + fmt(row.count) + ' 场' : ''}`
+          : `${fmt(row.count)} 场`;
+        fitText(ctx, metricText, 648, y, 236, 21, 15, C.pale, 550, 'right');
+
+        const targetW = 570 * metric / maxMetric;
+        const barW = Math.max(4, targetW * (.2 + .8 * ease((t - .08 * i) / .85)));
+        ctx.save();
+        ctx.fillStyle = C.dim2;
+        ctx.fillRect(72, y + 18, 576, 10);
+        ctx.fillStyle = color;
+        ctx.fillRect(72, y + 18, barW, 10);
+        ctx.restore();
+        circle(ctx, Math.min(643, 72 + barW), y + 23, 5.2 + 1.3 * Math.sin(t * 6 - i), color, .95, 0, true);
+
+        const shareStr = useTokens && v.tokens > 0
+          ? '占总量 ' + ratio(row.tokens, v.tokens)
+          : (v.modelSessions > 0 ? '占比 ' + ratio(row.count, v.modelSessions) : '');
+        const leftSub = [row.family && row.family !== 'Other' ? row.family : '', row.free ? '免费档' : '', shareStr].filter(Boolean).join(' · ');
+        if (leftSub) fitText(ctx, leftSub, 108, y + 50, 290, 18, 14, C.muted, 450);
+
+        const rightSub = row.free
+          ? (row.listUsd > 0 ? '免费 · 折算 ' + usdLabel(row.listUsd) : '免费档')
+          : (row.actualUsd > 0 ? `${usdLabel(row.actualUsd)} · 约 ${cnyLabel(row.actualUsd * v.fx)}` : '');
+        if (rightSub) fitText(ctx, rightSub, 648, y + 50, 236, 18, 14, color, 540, 'right');
+      });
+
+      rule(ctx, 72, 1002, 648, C.line, .55);
+      fitText(
+        ctx,
+        v.modelTotalCount > top.length
+          ? `除前 ${top.length} 外，还有其余 ${fmt(v.modelTotalCount - top.length)} 款模型参与协作。`
+          : `${fmt(v.modelSessions)} 场有模型记录，覆盖 ${ratio(v.modelSessions, v.createdSessions)} 的全部会话。`,
+        72, 1046, 576, 25, 18, C.ink, 520
+      );
+      fitText(
+        ctx,
+        v.archive
+          ? `原档共新建 ${fmt(v.createdSessions)} 场会话（含 ${fmt(v.sessions)} 场文字对话），${fmt(v.modelSessions)} 场记有模型。`
+          : `共 ${fmt(v.createdSessions)} 场会话，同一场对话可能切换多个模型。`,
+        72, 1098, 576, 21, 15, C.muted, 450
+      );
     }
 
     function drawTokens(ctx,v,t,p) {
       chapter(ctx, 'Token 用量',p);
-      text(ctx,'有用量记录的对话',72,284,42,C.ink,550);
-      fitText(ctx,tokenLabel(v.tokens),68,439,580,112,38,C.orchid,650);
-      text(ctx,'Token',73,507,37,C.ink,550);
-      const share=v.tokenSessions/(v.archive || v.sessions);
-      for (let i=0;i<80;i++) {
-        const lit=i<Math.round(80*share*(.18+.82*ease(t/.95)));
-        const h=lit?112+40*Math.sin(i*.12-t*2.5)+24*Math.cos(i*.22+t*2):50;
-        ctx.fillStyle=lit?C.aqua:C.line;
-        ctx.fillRect(72+7.21*i,686-h/2,4.4,h);
+      text(ctx,'有用量记录的对话累计',72,256,28,C.muted,550);
+      fitText(ctx,tokenLabel(v.tokens),68,368,580,106,42,C.orchid,650);
+      fitText(ctx,`Token · 覆盖 ${fmt(v.tokenSessions)} / ${fmt(v.createdSessions)} 场会话`,72,418,576,24,17,C.ink,520);
+
+      const mix = v.tokenMix;
+      const barCount = 80;
+      const sweep = .18 + .82 * ease(t / .95);
+      if (mix) {
+        const rawSegs = [
+          {label: '缓存命中', value: mix.cacheRead, color: C.aqua},
+          {label: '常规输入', value: mix.input, color: C.violet},
+          {label: '模型输出', value: mix.output, color: C.orchid},
+          {label: '缓存写入', value: mix.cacheWrite, color: C.ring[4] || C.pale}
+        ].filter(s => s.value > 0);
+        // Reserve at least 3 visible bars for each tiny non-zero segment so every active bucket reads clearly.
+        let assigned = 0;
+        const visualCounts = rawSegs.map(s => {
+          const n = Math.max(3, Math.round(barCount * s.value / mix.total));
+          assigned += n;
+          return n;
+        });
+        if (assigned > barCount && visualCounts.length) {
+          const maxIdx = visualCounts.reduce((b, n, i, a) => n > a[b] ? i : b, 0);
+          visualCounts[maxIdx] = Math.max(3, visualCounts[maxIdx] - (assigned - barCount));
+        }
+        const barColors = [];
+        rawSegs.forEach((s, idx) => {
+          for (let k = 0; k < visualCounts[idx] && barColors.length < barCount; k++) barColors.push(s.color);
+        });
+        while (barColors.length < barCount) barColors.push(rawSegs[0]?.color || C.aqua);
+
+        const litLimit = Math.round(barCount * sweep);
+        ctx.save();
+        for (let i = 0; i < barCount; i++) {
+          const lit = i < litLimit;
+          const h = lit ? 96 + 34 * Math.sin(i * .12 - t * 2.5) + 20 * Math.cos(i * .22 + t * 2) : 44;
+          ctx.fillStyle = lit ? barColors[i] : C.line;
+          ctx.fillRect(72 + 7.21 * i, 532 - h / 2, 4.4, h);
+        }
+        ctx.restore();
+
+        // Static color-coded legend tying the 3-4 spectrum bands to their percentages.
+        const segLabels = rawSegs.map(s => ({ color: s.color, text: `${s.label} ${ratio(s.value, mix.total)}` }));
+        let legSize = 20;
+        const gap = 24, dotR = 5, dotGap = 11;
+        ctx.save();
+        while (legSize > 14) {
+          ctx.font = font(legSize, 520);
+          const totalW = segLabels.reduce((sum, item, idx) => sum + dotR * 2 + dotGap + ctx.measureText(item.text).width + (idx ? gap : 0), 0);
+          if (totalW <= 576) break;
+          legSize -= 1;
+        }
+        ctx.font = font(legSize, 520);
+        const segWidths = segLabels.map(item => ctx.measureText(item.text).width);
+        ctx.restore();
+        let lx = 72;
+        segLabels.forEach((item, idx) => {
+          circle(ctx, lx + dotR, 621, dotR, item.color, 1, 0, true);
+          text(ctx, item.text, lx + dotR * 2 + dotGap, 628, legSize, C.ink, 520);
+          lx += dotR * 2 + dotGap + segWidths[idx] + gap;
+        });
+        const mixNote = mix.exact
+          ? `实测 Token 拆分统计（共 ${tokenLabel(mix.total)}）`
+          : `基于 ${mix.toolsCount ? mix.toolsCount + ' 款工具 ' : ''}${tokenLabel(mix.sampleTokens)} 实测样本比例`;
+        fitText(ctx, mixNote, 72, 660, 576, 18, 14, C.muted, 450);
+      } else {
+        const share = clamp(v.tokenSessions / Math.max(1, v.createdSessions), 0, 1);
+        ctx.save();
+        for (let i = 0; i < barCount; i++) {
+          const lit = i < Math.round(barCount * share * sweep);
+          const h = lit ? 104 + 36 * Math.sin(i * .12 - t * 2.5) + 22 * Math.cos(i * .22 + t * 2) : 46;
+          ctx.fillStyle = lit ? C.aqua : C.line;
+          ctx.fillRect(72 + 7.21 * i, 540 - h / 2, 4.4, h);
+        }
+        ctx.restore();
+        fitText(ctx, `${v.archive ? '原档 ' : ''}${fmt(v.createdSessions)} 场会话里，有 ${fmt(v.tokenSessions)} 场记录用量。`, 72, 646, 576, 24, 17, C.muted, 480);
       }
-      fitText(ctx,(v.archive?'原档 ':'')+fmt(v.archive || v.sessions)+' 场会话里，有 '+fmt(v.tokenSessions)+' 场记录用量。',72,853,585,28,20,C.ink,500);
-      text(ctx,'单场最高',72,990,26,C.muted,500);
-      fitText(ctx,tokenLabel(v.peakTokens)+' Token',71,1074,584,53,25,C.aqua,600);
-      text(ctx,'只汇总已记录的用量，缺失部分不估算。',72,1132,22,C.muted,450);
+
+      rule(ctx, 72, 688, 648, C.line, .6);
+      if (v.displayUsd > 0) {
+        fitText(ctx, `按 ${v.pricingSource} 公开单价估算（${v.pricingDate}）`, 72, 734, 576, 23, 17, C.muted, 540);
+        fitText(ctx, usdLabel(v.displayUsd), 68, 832, 580, 90, 40, C.aqua, 650);
+        fitText(ctx, `约 ${cnyLabel(v.displayCny)} · ${v.costBasisNote}`, 72, 884, 576, 25, 17, C.ink, 540);
+      } else {
+        text(ctx, '单场最高消耗', 72, 740, 26, C.muted, 520);
+        fitText(ctx, tokenLabel(v.peakTokens) + ' Token', 68, 834, 580, 72, 32, C.aqua, 640);
+        fitText(ctx, '当前记录暂缺公开模型单价，未换算估值。', 72, 884, 576, 22, 16, C.muted, 450);
+      }
+
+      rule(ctx, 72, 926, 648, C.line, .55);
+      drawStatsRow(ctx, [
+        {value: tokenLabel(v.peakTokens), label: '单场峰值 Token', color: C.orchid},
+        v.totalChars > 0
+          ? {value: charsLabel(v.totalChars), label: '用户累计输入', color: C.aqua}
+          : {value: fmt(v.tokenSessions) + ' 场', label: '有用量记录会话', color: C.aqua}
+      ], 1014, {valueSize: 38});
+
+      fitText(
+        ctx,
+        v.displayUsd > 0
+          ? '仅统计已记录用量，参考 LiteLLM 公开价格估算，非实际账单。'
+          : '只汇总已记录的用量，缺失部分不估算。',
+        72, 1134, 576, 20, 15, C.muted, 450
+      );
     }
 
     function drawMonthsScene(ctx,v,t,p) {

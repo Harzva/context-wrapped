@@ -27,7 +27,7 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
     '光是这句话，我就说了 54 次。<br>今年我和 AI 聊了 2,190 场，最长那次聊了 206 轮。' :
     '在 '+report.days.toLocaleString('zh-CN')+' 个活跃日里，我和 AI 聊了 '+report.sessions.toLocaleString('zh-CN')+' 场，发出 '+report.total.toLocaleString('zh-CN')+' 条消息。';
   const asset = name => assets[name];
-  const scripts = ['themes.js','chapters.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js'];
+  const scripts = ['pricing.js','persona.js','themes.js','chapters.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js'];
   const inline = s=>'\x3cscript nonce="'+nonce+'">'+s.replace(/<\/script/gi,'<\\/script')+ '\x3c/script>';
   const scriptTags = hosted ? ['example.js',...scripts].map(f=>'\x3cscript src="'+prefix+f+'">\x3c/script>').join('\n  ') :
     inline('globalThis.WrappedExample = '+JSON.stringify(report).replaceAll('<','\\u003c')+';')+'\n'+scripts.map(f=>inline(asset(f))).join('\n');
@@ -68,7 +68,7 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
         </div>
         <h1 id="hero-title">${heading}</h1>
         <p class="hero-deck">${deck}</p>
-        <p class="privacy-line"><span class="privacy-dot" aria-hidden="true"></span>${landing?'本站只展示年报，不接收你的对话和视频。':'用自己的智能体，在本机也做一份。'}</p>
+        <p class="privacy-line"><span class="privacy-dot" aria-hidden="true"></span>${landing?'全部由本地智能体离线分析 · 本站仅为公开托管的只读报告，不接收原始对话。':'由本机智能体离线生成 · 本页仅为公开托管的只读报告，不含原始对话日志。'}</p>
         <div class="hero-actions">
           ${cta}
           <a class="text-button browse-link" href="#report">${landing?'看真实示例':'读完整年报'} <span aria-hidden="true">↓</span></a>
@@ -76,6 +76,7 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
         <div class="reader-links">
           <a href="#make">怎么生成？</a>
           ${hosted || report?.insights?.wordCloud?.length>=3?'<a href="#atlas">看词云 ↓</a>':''}
+          ${hosted || report?.archive || report?.insights?.modelSessions || report?.insights?.tokenSessions?'<a href="#model-story">模型与估值 ↓</a>':''}
           ${landing?'<a href="./share/harzva/">Harzva 的分享页 ↗</a>':'<a href="'+repo+'" target="_blank" rel="noreferrer">GitHub 源码 ↗</a>'}
         </div>
       </div>
@@ -85,7 +86,7 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
     <section class="page-width make-panel" id="make" aria-labelledby="make-title">
       <p class="section-index">CONTEXT WRAPPED <span>／</span> LOCAL</p>
       <h2 id="make-title">你的年报，交给自己的智能体。</h2>
-      <p>复制下面这段话，发给有本地文件权限的智能体。它可以在你的电脑上生成年报、统计文件和配乐视频。只把你愿意分享的结果发给朋友。</p>
+      <p>复制下面这段话，发给有本地文件权限的智能体。全部解析只在你的电脑本机完成，不上传原始记录；即使你也部署同款网站分享给朋友，线上托管的也只有你核对过的只读报告，绝不泄露本地数据。</p>
       <blockquote id="agent-request">${instruction}</blockquote>
       <div class="hero-actions">
         ${cta}

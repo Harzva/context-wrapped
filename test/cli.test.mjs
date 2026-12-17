@@ -45,12 +45,14 @@ function inspect(dir, name, offline = false) {
   if (offline) {
     assert.doesNotMatch(text, /window\.CW_REPORTS\s*=/);
     assert.match(text, /WrappedStats\.demo\(\)/);
+    assert.match(text, /data-display="pricing\.js"/);
+    assert.match(text, /data-display="persona\.js"/);
     return;
   }
   const data = JSON.parse(text.match(/window\.CW_REPORTS=(\[[^\n]*\]);<\/script>/)[1]);
   assert.equal(data.length, 1);
   assert.deepEqual(Object.keys(data[0]).sort(),
-    ['daily', 'days', 'depth', 'hours', 'insights', 'longest', 'months', 'sessions', 'streak', 'tools', 'total', 'weekdays', 'year']);
+    ['createdSessions', 'daily', 'days', 'depth', 'hours', 'insights', 'longest', 'months', 'sessions', 'streak', 'tools', 'total', 'weekdays', 'year']);
   return data[0];
 }
 
@@ -202,4 +204,69 @@ test('theme and duration are display choices, isolated from statistics', t=>{
   assert.equal(stats.insights.wordCloud.length,60);
   assert.notEqual(run('--example','--theme','unrecognized','--out','bad.html').status,0);
   assert.ok(!exists('bad.html'));
+});
+
+test('CLI computes live LiteLLM costs, token splits, input volume, createdSessions, and preserves zero-leak privacy', t => {
+  const { run, dir, write } = setup(t);
+  const secretPath = '/Users/alice/secret-workspace/private.env';
+  const secretKey = 'sk-proj1234567890abcdef123456';
+  write('codex.jsonl', [
+    { type: 'session_meta', timestamp: '2026-05-01T10:00:00Z', payload: { id: 'cx-1', source: 'cli' } },
+    { type: 'turn_context', timestamp: '2026-05-01T10:00:01Z', payload: { model: 'gpt-5.3-codex', turn_id: 't1' } },
+    { type: 'event_msg', timestamp: '2026-05-01T10:00:02Z', payload: {
+      type: 'user_message', message: `优化页面布局 ${privateMarker} ${secretPath} ${secretKey}`
+    }},
+    { type: 'event_msg', timestamp: '2026-05-01T10:00:05Z', payload: {
+      type: 'token_count',
+      info: {
+        total_token_usage: { input_tokens: 10000, cached_input_tokens: 8000, output_tokens: 500, total_tokens: 10500 },
+        last_token_usage: { input_tokens: 10000, cached_input_tokens: 8000, output_tokens: 500, total_tokens: 10500 }
+      }
+    }}
+  ].map(r => JSON.stringify(r)).join('\n'));
+  // Empty / non-text session + delegated subagent session in same year
+  write('empty.jsonl', JSON.stringify({ type: 'session_meta', timestamp: '2026-05-02T10:00:00Z', payload: { id: 'cx-empty', source: 'cli' } }));
+  write('claude.jsonl', [
+    { type: 'user', sessionId: 'cl-1', timestamp: '2026-05-03T10:00:00Z', message: { role: 'user', content: 'Check CSS grid and ARIA' } },
+    { type: 'assistant', sessionId: 'cl-1', timestamp: '2026-05-03T10:00:04Z', message: {
+      id: 'm1', role: 'assistant', model: 'claude-sonnet-4-5',
+      usage: { input_tokens: 1000, output_tokens: 400, cache_read_input_tokens: 4000, cache_creation_input_tokens: 600 }
+    }},
+    { type: 'assistant', sessionId: 'cl-1', timestamp: '2026-05-03T10:00:05Z', message: {
+      id: 'm2', role: 'assistant', model: secretPath,
+      usage: { input_tokens: 10, output_tokens: 10 }
+    }}
+  ].map(r => JSON.stringify(r)).join('\n'));
+
+  const res = run('--out', 'local.html', '--stats', 'stats.json', '--share', 'share.html', 'codex.jsonl', 'empty.jsonl', 'claude.jsonl');
+  assert.equal(res.status, 0, res.stderr);
+
+  const statsRaw = readFileSync(join(dir, 'stats.json'), 'utf8');
+  const shareRaw = readFileSync(join(dir, 'share.html'), 'utf8');
+  const localRaw = readFileSync(join(dir, 'local.html'), 'utf8');
+  for (const blob of [statsRaw, shareRaw, localRaw]) {
+    assert.ok(!blob.includes(privateMarker), 'raw user prompt marker leaked');
+    assert.ok(!blob.includes(secretPath), 'private path leaked');
+    assert.ok(!blob.includes(secretKey), 'secret API key leaked');
+    assert.ok(!blob.includes(dir), 'temp dir path leaked');
+  }
+  assert.match(shareRaw, /WrappedPricing/);
+  assert.match(shareRaw, /WrappedPersona/);
+  assert.match(shareRaw, /connect-src 'none'/);
+
+  const stats = JSON.parse(statsRaw);
+  assert.equal(stats.sessions, 2);
+  assert.equal(stats.createdSessions, 3);
+  assert.equal(stats.insights.createdSessions, 3);
+  assert.ok(stats.insights.totalChars > 50);
+  assert.ok(stats.insights.totalWords >= 10);
+  assert.ok(stats.insights.avgLength > 0 && stats.insights.maxLength >= stats.insights.avgLength);
+  assert.equal(stats.insights.pricingSource, 'LiteLLM');
+  assert.equal(stats.insights.tokens, 10500 + 6000 + 20);
+  assert.equal(stats.insights.tokenBreakdown.cacheRead, 8000 + 4000);
+  assert.equal(stats.insights.tokenBreakdown.cacheWrite, 600);
+  assert.equal(stats.insights.tokenBreakdown.input, 2000 + 1000 + 10);
+  assert.equal(stats.insights.tokenBreakdown.output, 500 + 400 + 10);
+  assert.deepEqual(stats.insights.models.map(m => m.name), ['gpt-5.3-codex', 'claude-sonnet-4-5']);
+  assert.ok(stats.insights.totalCostUsd > 0);
 });

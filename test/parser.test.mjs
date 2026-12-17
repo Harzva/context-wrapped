@@ -136,3 +136,50 @@ test('a JSON array with a subagent session marker is excluded just like JSONL', 
   p.json([{type:'session_meta',payload:{source:'subagent'}},event('automated')]);
   assert.equal(p.finish().events.length,0);
 });
+
+test('tracks createdSessions and delegatedSessions per year without altering enumerable finish() shape', () => {
+  const p = create();
+  const y26 = Date.UTC(2026, 4, 10, 8, 0, 0);
+  const iso26 = new Date(y26).toISOString();
+
+  // 1. Human Codex session (1 created, 1 human)
+  read(p, 'codex-human.jsonl', [
+    { type: 'session_meta', timestamp: iso26, payload: { id: 'cx-human', source: 'cli' } },
+    event('hello world', y26)
+  ]);
+  // 2. Empty/tool-only Codex session (1 created, 0 human)
+  read(p, 'codex-empty.jsonl', [
+    { type: 'session_meta', timestamp: iso26, payload: { id: 'cx-empty', source: 'cli' } }
+  ]);
+  // 3. Delegated Codex subagent session (1 created, 1 delegated)
+  read(p, 'codex-sub.jsonl', [
+    { type: 'session_meta', timestamp: iso26, payload: { id: 'cx-sub', source: { subagent: { thread_spawn: {} } } } },
+    event('subagent work', y26 + 1000)
+  ]);
+  // 4. Claude assistant/system-only session (1 created, 0 human) + subagent file (1 created, 1 delegated)
+  read(p, 'projects/claude-sys.jsonl', [
+    { type: 'system', sessionId: 'cl-sys', timestamp: iso26 }
+  ]);
+  read(p, 'projects/subagents/agent-1.jsonl', [
+    { type: 'user', sessionId: 'cl-sub', timestamp: iso26, message: { role: 'user', content: 'delegated' } }
+  ]);
+  // 5. UIA shard with 1 human + 1 delegated-only session
+  const shardRows = [
+    { classification: 'human', runtime: 'codex', sessionId: 'sh-h', id: 's1', timestamp: iso26, text: 'hi' },
+    { classification: 'delegated', runtime: 'codex', sessionId: 'sh-d', id: 's2', timestamp: iso26, text: 'auto' }
+  ];
+  read(p, 'month-2026-05.js', ['window.__UIA_SHARDS__["2026-05"] = ' + JSON.stringify(shardRows) + ';']);
+
+  const res = p.finish();
+  assert.deepEqual(Object.keys(res).sort(), ['duplicates', 'events', 'skipped']);
+  assert.equal(res.events.length, 2);
+  assert.equal(res.skipped, 0);
+  assert.equal(res.duplicates, 0);
+
+  const meta = p.meta();
+  assert.deepEqual(meta, res.meta);
+  assert.deepEqual(meta, res.events[Symbol.for('WrappedParser.meta')]);
+  assert.equal(meta.years[2026].createdSessions, 7);
+  assert.equal(meta.years[2026].delegatedSessions, 3);
+  assert.doesNotMatch(JSON.stringify([res, meta]), /cx-human|cx-sub|cl-sys|sh-d|subagent work/);
+});

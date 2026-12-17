@@ -4,25 +4,31 @@ import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {buildSite,reader} from '../bin/reader.mjs';
+import '../docs/pricing.js';
+import '../docs/persona.js';
+import '../docs/example.js';
 import '../local/mp4.js';
+
+const FORBIDDEN_NET_OR_STORAGE = /\bfetch\s*\(|XMLHttpRequest|\.sendBeacon\b|new WebSocket|document\.cookie|localStorage\.|sessionStorage\./;
 
 test('the hosted site is reproducible and has no local generator or video assets', () => {
   const root = new URL('../docs/',import.meta.url);
   const files=readdirSync(root,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
   assert.deepEqual(files.map(d=>d.name).sort(),[
-    '.nojekyll','example.js','exhibit.js','index.html','index.html','player.js',
-    'preview.jpg','reader.js','score.js','story.js','style.css','themes.js','chapters.js','viewer.js'
+    '.nojekyll','example.js','exhibit.js','index.html','index.html','persona.js','player.js',
+    'preview.jpg','pricing.js','reader.js','score.js','story.js','style.css','themes.js','chapters.js','viewer.js'
   ].sort());
   for (const [path,landing] of [['index.html',true],['share/harzva/index.html',false]]) {
     const code=readFileSync(new URL(path,root),'utf8');
     assert.equal(code,reader(null,landing));
     assert.match(code,/connect-src 'none'/);
     assert.match(code,/SKILL\.md/);
+    assert.match(code,/pricing\.js/);
+    assert.match(code,/persona\.js/);
     assert.doesNotMatch(code,/<input|<select|<video|<form|data-action=|\.mp4\b|(?:app|parser|film|encode|usage)\.js/i);
   }
   for (const name of files.filter(d=>d.name.endsWith('.js')).map(d=>d.name)) {
-    assert.doesNotMatch(readFileSync(new URL(name,root),'utf8'),
-      /\bfetch\s*\(|XMLHttpRequest|\.sendBeacon\b|new WebSocket|document\.cookie|localStorage\.|sessionStorage\./);
+    assert.doesNotMatch(readFileSync(new URL(name,root),'utf8'), FORBIDDEN_NET_OR_STORAGE, `${name} must stay strictly offline`);
   }
 });
 
@@ -32,7 +38,9 @@ test('reader site builder supports custom host and subpath deployments', t => {
   const base = 'https://watchpaw.store/context-wrapped';
   buildSite({ baseUrl: base, outDir: dir });
   const files = readdirSync(dir,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
-  assert.equal(files.length, 14);
+  assert.equal(files.length, 16);
+  assert.ok(files.some(d => d.name === 'pricing.js'));
+  assert.ok(files.some(d => d.name === 'persona.js'));
   const landing = readFileSync(join(dir,'index.html'),'utf8');
   const share = readFileSync(join(dir,'share/harzva/index.html'),'utf8');
   assert.match(landing,/<link rel="canonical" href="https:\/\/watchpaw\.store\/context-wrapped\/">/);
@@ -43,6 +51,139 @@ test('reader site builder supports custom host and subpath deployments', t => {
   assert.doesNotMatch(landing,/harzva\.online/);
   assert.doesNotMatch(share,/harzva\.online/);
   assert.throws(() => buildSite({ baseUrl: 'javascript:alert(1)', outDir: dir }), /Invalid --base-url/);
+});
+
+test('WrappedPersona builds safe dual-tone critiques, authoritative HTTPS refs, and 3-pillar privacy guarantee', () => {
+  const persona = globalThis.WrappedPersona;
+  assert.ok(persona && Object.isFrozen(persona));
+  assert.deepEqual(persona.modes.map(m => m.id), ['roast', 'editorial']);
+  assert.equal(persona.privacy.pillars.length, 3);
+  assert.match(persona.privacy.cspBadge, /connect-src 'none'/);
+  for (const ref of persona.references) {
+    assert.match(ref.url, /^https:\/\//);
+    assert.ok(ref.name && ref.why);
+  }
+
+  const out = persona.build(globalThis.WrappedExample);
+  assert.equal(out.defaultMode, 'roast');
+  assert.ok(out.archetype.title && out.archetype.subtitle);
+  assert.equal(out.archetype.traits.length, 3);
+  assert.ok(out.roasts.roast.length >= 3 && out.roasts.roast.length <= 4);
+  assert.equal(out.roasts.editorial.length, out.roasts.roast.length);
+  assert.ok(out.advice.length >= 3 && out.advice.length <= 4);
+  for (const item of out.advice) {
+    assert.ok(item.title && item.takeaway && item.roastLine);
+    assert.ok(item.refs.length >= 1);
+    for (const ref of item.refs) assert.match(ref.url, /^https:\/\//);
+  }
+
+  // Hostile/private strings in signature or tools must be dropped cleanly
+  const hostile = persona.build({
+    year: 2026, total: 10, days: 2, sessions: 5, longest: 3, streak: 2,
+    depth: [4, 1, 0, 0], hours: Array(24).fill(0), months: Array(12).fill(0),
+    tools: [{ name: '/Users/alice/secret-tool', count: 5 }, { name: '<script>xss</script>', count: 5 }],
+    signature: { phrase: 'https://evil.com/steal /Users/alice/key', count: 9, sessions: 2 },
+    insights: { radar: [], intents: [], topics: [], phrases: [{ name: 'not-in-allowlist', count: 99 }] }
+  });
+  const dump = JSON.stringify(hostile);
+  assert.doesNotMatch(dump, /\/Users\/alice|<script>|evil\.com|not-in-allowlist/);
+  assert.equal(hostile.metrics.signature, null);
+  assert.equal(hostile.metrics.topPhrase, null);
+  assert.ok(hostile.roasts.roast.length >= 3);
+});
+
+test('docs/example.js reconciles multi-model totals, session counts, input volume, and LiteLLM valuations', () => {
+  const r = globalThis.WrappedExample;
+  const P = globalThis.WrappedPricing;
+  const a = r.archive;
+  const x = r.insights;
+
+  // Session breakdown reconciliation
+  assert.equal(r.sessions, 2190);
+  assert.equal(r.createdSessions, 3818);
+  assert.equal(x.createdSessions, r.createdSessions);
+  assert.equal(a.sessions, 3818);
+  assert.equal(a.totalSessions, 3818);
+  assert.equal(a.userTextSessions, r.sessions);
+  assert.equal(a.userTextSessions + a.nonTextSessions, a.totalSessions);
+  assert.equal(a.delegatedSessions, x.delegatedSessions);
+  assert.ok(a.withTokens <= a.withModel && a.withModel <= a.totalSessions);
+
+  // User input volume reconciliation
+  assert.equal(x.totalChars, 9067058);
+  assert.equal(x.totalWords, 2234510);
+  assert.equal(x.maxLength, 282131);
+  assert.ok(Math.abs(x.avgLength - x.totalChars / r.total) < 0.01);
+
+  // Empirical mix matches WrappedPricing.blendRatio
+  const mix = a.empiricalMix;
+  assert.ok(mix && mix.sampleTokens > 2e10);
+  assert.ok(Math.abs(mix.input + mix.output + mix.cacheRead + mix.cacheWrite - 1) < 1e-9);
+  assert.equal(mix.input, P.blendRatio.input);
+  assert.equal(mix.cacheRead, P.blendRatio.cacheRead);
+  assert.equal(mix.output, P.blendRatio.output);
+  assert.equal(mix.cacheWrite, P.blendRatio.cacheWrite);
+
+  // Multi-model totals & per-model LiteLLM valuation reconciliation
+  assert.ok(Array.isArray(a.models) && a.models.length >= 30);
+  const sumTokens = a.models.reduce((s, m) => s + m.tokens, 0);
+  const sumSessions = a.models.reduce((s, m) => s + m.sessions, 0);
+  assert.equal(sumTokens, a.tokens);
+  assert.equal(sumSessions, a.withModel);
+
+  let estActualTotal = 0;
+  let estListTotal = 0;
+  let storedActualTotal = 0;
+  let storedListTotal = 0;
+  for (const m of a.models) {
+    assert.equal(m.count, m.sessions, `count should mirror sessions for ${m.name}`);
+    storedActualTotal += m.costUsd;
+    storedListTotal += m.listUsd;
+    if (m.isOther) {
+      assert.equal(m.costUsd, 0);
+      continue;
+    }
+    const est = P.estimate({ model: m.name, tokens: m.tokens });
+    assert.equal(est.matched, true, `example model ${m.name} must resolve in WrappedPricing`);
+    assert.equal(est.family, m.family, `family mismatch for ${m.name}`);
+    assert.equal(est.free, Boolean(m.free), `free flag mismatch for ${m.name}`);
+    assert.equal(est.inputPerM, m.unitInPerM, `inputPerM mismatch for ${m.name}`);
+    assert.equal(est.outputPerM, m.unitOutPerM, `outputPerM mismatch for ${m.name}`);
+    assert.equal(est.cacheReadPerM, m.unitCachePerM, `cacheReadPerM mismatch for ${m.name}`);
+    assert.ok(Math.abs(est.actualUsd - m.costUsd) <= 0.02, `costUsd mismatch for ${m.name}: ${est.actualUsd} vs ${m.costUsd}`);
+    assert.ok(Math.abs(est.listUsd - m.listUsd) <= 0.02, `listUsd mismatch for ${m.name}: ${est.listUsd} vs ${m.listUsd}`);
+    if (m.free) {
+      assert.equal(m.costUsd, 0);
+      if (est.inputPerM > 0 || est.outputPerM > 0) {
+        assert.ok(m.listUsd > 0, `free promo model ${m.name} should preserve listUsd`);
+      } else {
+        assert.equal(m.listUsd, 0, `purely free $0 model ${m.name} should have listUsd 0`);
+      }
+    }
+    estActualTotal += est.actualUsd;
+    estListTotal += est.listUsd;
+  }
+
+  const spaceBunny = a.models.find(m => m.name === 'space-bunny');
+  assert.ok(spaceBunny);
+  assert.equal(spaceBunny.free, true);
+  assert.equal(spaceBunny.costUsd, 0);
+  assert.equal(spaceBunny.listUsd, 0);
+
+  assert.equal(a.pricingSource, 'LiteLLM');
+  assert.equal(a.totalCostUsd, 21573.68);
+  assert.equal(a.totalListUsd, 21614.75);
+  assert.equal(a.totalCostCny, 156409);
+  assert.ok(Math.abs(storedActualTotal - a.totalCostUsd) <= 0.05, `stored cost sum ${storedActualTotal} vs ${a.totalCostUsd}`);
+  assert.ok(Math.abs(estActualTotal - a.totalCostUsd) <= 0.05, `estimated cost sum ${estActualTotal} vs ${a.totalCostUsd}`);
+  assert.ok(Math.abs(storedListTotal - a.totalListUsd) <= 0.05, `stored list sum ${storedListTotal} vs ${a.totalListUsd}`);
+  assert.ok(Math.abs(estListTotal - a.totalListUsd) <= 0.05, `estimated list sum ${estListTotal} vs ${a.totalListUsd}`);
+  assert.ok(a.totalListUsd > a.totalCostUsd);
+  assert.ok(Math.abs(a.totalCostCny - Math.round(a.totalCostUsd * P.FX_CNY)) <= 2);
+
+  // Strict privacy scan on published example.js
+  const rawExample = readFileSync(new URL('../docs/example.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(rawExample, /\/Users\/|\/Volumes\/|\/home\/|\bsk-[a-z0-9]{10,}|\bghp_[a-z0-9]{10,}/i);
 });
 
 test('MP4 rejects missing or reordered video and missing audio', () => {

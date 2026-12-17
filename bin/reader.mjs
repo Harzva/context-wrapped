@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import '../docs/pricing.js';
 import '../local/share.js';
 
 const asset = name => readFileSync(new URL('../docs/'+name,import.meta.url),'utf8');
@@ -22,7 +23,7 @@ const sections = source.slice(source.indexOf('<section class="report page-width"
   .replace(/[ \t]+$/gm,'').trimEnd();
 
 const markup = {icon,brand,music,art,sections};
-const common = ['themes.js','chapters.js','story.js','exhibit.js','score.js','player.js','viewer.js','style.css'];
+const common = ['pricing.js','persona.js','themes.js','chapters.js','story.js','exhibit.js','score.js','player.js','viewer.js','style.css'];
 const staticFiles = ['.nojekyll','example.js',...common,'reader.js'];
 
 export function reader(report=null, landing=false, baseUrl) {

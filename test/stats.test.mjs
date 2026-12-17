@@ -37,3 +37,32 @@ test('demonstration is reproducible and totals balance', () => {
   for (const xs of [d.daily,d.months,d.hours,d.weekdays,d.tools.map(t=>t.count)]) assert.equal(sum(xs),d.total);
   assert.equal(sum(d.depth),d.sessions);
 });
+
+test('createdSessions defaults to sessions, honors parser meta, and never drops below sessions', () => {
+  const ts = new Date(2026, 4, 6, 12, 0).getTime();
+  const events = [entry(ts, 1, 'Codex'), entry(ts + 1000, 2, 'Claude Code')];
+
+  // Without meta, createdSessions === sessions
+  const [plain] = build(events);
+  assert.equal(plain.sessions, 2);
+  assert.equal(plain.createdSessions, 2);
+  assert.equal(plain.insights.createdSessions, 2);
+  assert.equal(plain.insights.delegatedSessions, 0);
+
+  // Explicit per-year meta
+  const [withMeta] = build(events, { years: { 2026: { createdSessions: 9, delegatedSessions: 4 } } });
+  assert.equal(withMeta.sessions, 2);
+  assert.equal(withMeta.createdSessions, 9);
+  assert.equal(withMeta.insights.createdSessions, 9);
+  assert.equal(withMeta.insights.delegatedSessions, 4);
+
+  // Symbol-attached parser meta + lower-bound clamping
+  const tagged = events.slice();
+  Object.defineProperty(tagged, Symbol.for('WrappedParser.meta'), {
+    value: { years: { 2026: { createdSessions: 1, delegatedSessions: 0 } } },
+    enumerable: false
+  });
+  const [clamped] = build(tagged);
+  assert.equal(clamped.sessions, 2);
+  assert.equal(clamped.createdSessions, 2);
+});

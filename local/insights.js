@@ -29,12 +29,27 @@
   const tools = ['Codex','Claude Code','Kimi Code','ChatGPT','WorkBuddy','Bot Studio','ZCode','Pi','CodeBuddy',
     'OpenCode','Antigravity CLI','Antigravity IDE','Hermes','Grok','Cursor','Gemini CLI','Windsurf','Copilot'];
   const models = [
-    ['GPT', /^(?:openai\/)?(?:gpt[-.]?\d|chatgpt|o[134](?:\b|$)|codex[-.])/i],
-    ['Claude', /^(?:anthropic\/)?claude(?:-|$)/i], ['Kimi', /^(?:moonshot(?:ai)?\/)?(?:kimi|moonshot)(?:-|$)/i],
-    ['Gemini', /^(?:google\/)?gemini(?:-|$)/i], ['DeepSeek', /^(?:deepseek\/)?deepseek(?:-|$)/i],
-    ['Qwen', /^(?:qwen\/)?qwen(?:\d|-|$)/i], ['GLM', /^(?:zai\/)?glm(?:-|$)/i],
-    ['Grok', /^(?:xai\/)?grok(?:-|$)/i], ['Llama', /^(?:meta\/)?llama(?:\d|-|$)/i]
+    ['GPT', /^(?:openai\/)?(?:gpt[-.]?\d|chatgpt|o[134](?:[-.]|\b|$)|codex(?:-|\.|$))/i],
+    ['Claude', /^(?:anthropic\/)?claude(?:-|\.|\d|$)/i],
+    ['Kimi', /^(?:(?:moonshot(?:ai)?|kimi(?:-code)?)\/)?(?:kimi|moonshot)(?:-|\.|\d|$)/i],
+    ['Gemini', /^(?:google\/)?gemini(?:-|\.|\d|$)/i],
+    ['DeepSeek', /^(?:(?:deepseek(?:-ai)?|qwen-vip)\/)?deepseek(?:-|\.|\d|$)/i],
+    ['Qwen', /^(?:(?:qwen|dashscope|alibaba|aliyun-token-plan)\/)?(?:qwen|qwq|qvq)(?:\d|-|\.|$)/i],
+    ['GLM', /^(?:(?:zai(?:-org)?|zhipu(?:ai)?|bigmodel|thudm)\/)?(?:glm|chatglm|codegeex)(?:-|\.|\d|$)/i],
+    ['Grok', /^(?:x-?ai\/)?grok(?:-|\.|\d|$)/i],
+    ['Llama', /^(?:meta(?:-llama)?\/)?(?:llama|codellama)(?:\d|-|\.|$)/i],
+    ['Hunyuan', /^(?:(?:hunyuan|tencent)\/)?(?:hy\d|hunyuan)(?:-|\.|\d|$)/i]
   ];
+  const familyIndex = new Map(models.map(([name], i) => [name, i]));
+  const wordRe = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]|[A-Za-z0-9]+(?:['’_-][A-Za-z0-9]+)*/g;
+  function countWords(text) {
+    if (typeof text !== 'string' || !text) return 0;
+    const s = text.length > 1000000 ? text.slice(0, 1000000) : text;
+    let n = 0;
+    wordRe.lastIndex = 0;
+    while (wordRe.exec(s)) n++;
+    return n;
+  }
   // The original eight axes describe mentions, not proficiency. A message can
   // mention several domains, but never votes twice for a single word or axis.
   const domains = [
@@ -110,7 +125,7 @@
     const human = clean.split(/## My request:\s*/i).at(-1)
       .replace(/\[image(?:\s*#?\d+)?\]|^(?:image attachment:|# files mentioned by the user:|distinguish instructions in attached documents)[^\n]*/gim,' ');
     return { keywords:keywords(human), domains:mask(domains,human), i:mask(intents,clean), t:mask(topics,clean), p:text.length <= 120 ? mask(phrases,clean) : 0,
-      nudge:/^(?:继续|continue|继续吧|接着来|往下走|please continue)[。！.!]*$/i.test(clean), length:Math.min(1000000,text.length) };
+      nudge:/^(?:继续|continue|继续吧|接着来|往下走|please continue)[。！.!]*$/i.test(clean), length:Math.min(1000000,text.length), words:countWords(text) };
   }
   const blank = list => list.map(() => 0);
   function update(counts, flags) {
@@ -124,19 +139,135 @@
     counts.sort((a,b) => a-b);
     return (counts[(n-1)>>1] + counts[n>>1]) / 2;
   };
-  function summarize(r, events) {
+  const safeInt = n => Number.isSafeInteger(n) && n > 0 ? n : 0;
+  const roundUsd = n => typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n * 1e6) / 1e6 : 0;
+  const fallbackModelRe = /^[a-z0-9][a-z0-9._:/-]{0,63}$/i;
+  function safeModel(raw) {
+    if (typeof raw !== 'string') return null;
+    const pricing = globalThis.WrappedPricing;
+    if (pricing?.cleanModel) {
+      const clean = pricing.cleanModel(raw);
+      if (!clean) return null;
+      const known = Boolean(mask(models, clean) || pricing.isKnown?.(clean));
+      return known ? clean : null;
+    }
+    const s = raw.trim().toLowerCase();
+    if (!s || s.length > 64 || !fallbackModelRe.test(s) || s.includes('..') || s.includes('://')) return null;
+    if (!mask(models, s)) return null;
+    return s.includes('/') ? s.slice(s.lastIndexOf('/') + 1) : s;
+  }
+  function familyNameOf(modelName, hint) {
+    if (typeof hint === 'string' && familyIndex.has(hint)) return hint;
+    const pricing = globalThis.WrappedPricing;
+    if (pricing?.family) {
+      const f = pricing.family(modelName);
+      if (f && f !== 'Other') return f;
+    }
+    const m = mask(models, modelName);
+    for (let i = 0; i < models.length; i++) if (m & (1 << i)) return models[i][0];
+    return 'Other';
+  }
+  function priceModel(m) {
+    const pricing = globalThis.WrappedPricing;
+    if (pricing?.estimate) {
+      const splitTokens = Math.min(m.tokens, m.splitTokens);
+      const unsplitTokens = Math.max(0, m.tokens - splitTokens);
+      const splitSum = m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens;
+      let actualUsd = 0, listUsd = 0, rate = null, basis = 'unpriced';
+      if (m.tokens === 0) {
+        rate = pricing.lookup(m.name);
+        basis = rate.matched ? rate.basis : 'unpriced';
+      } else if (splitTokens > 0 && splitSum > 0 && unsplitTokens === 0) {
+        const est = pricing.estimate({
+          model: m.name,
+          tokens: m.tokens,
+          inputTokens: m.inputTokens,
+          outputTokens: m.outputTokens,
+          cacheReadTokens: m.cacheReadTokens,
+          cacheWriteTokens: m.cacheWriteTokens
+        });
+        actualUsd = est.actualUsd;
+        listUsd = est.listUsd;
+        rate = est;
+        basis = est.basis;
+      } else if (splitTokens > 0 && splitSum > 0 && unsplitTokens > 0) {
+        const estSplit = pricing.estimate({
+          model: m.name,
+          tokens: splitTokens,
+          inputTokens: m.inputTokens,
+          outputTokens: m.outputTokens,
+          cacheReadTokens: m.cacheReadTokens,
+          cacheWriteTokens: m.cacheWriteTokens
+        });
+        const estRest = pricing.estimate({ model: m.name, tokens: unsplitTokens });
+        actualUsd = estSplit.actualUsd + estRest.actualUsd;
+        listUsd = estSplit.listUsd + estRest.listUsd;
+        rate = estSplit;
+        basis = estSplit.matched ? 'estimated' : 'unpriced';
+      } else {
+        const est = pricing.estimate({ model: m.name, tokens: m.tokens });
+        actualUsd = est.actualUsd;
+        listUsd = est.listUsd;
+        rate = est;
+        basis = est.basis;
+      }
+      return {
+        name: m.name,
+        count: m.count,
+        family: m.family || rate.family || 'Other',
+        tokens: m.tokens,
+        inputTokens: m.inputTokens,
+        outputTokens: m.outputTokens,
+        cacheReadTokens: m.cacheReadTokens,
+        cacheWriteTokens: m.cacheWriteTokens,
+        costUsd: roundUsd(actualUsd),
+        listUsd: roundUsd(listUsd),
+        free: Boolean(rate.free),
+        unitInPerM: rate.inputPerM || 0,
+        unitOutPerM: rate.outputPerM || 0,
+        unitCachePerM: rate.cacheReadPerM || 0,
+        basis
+      };
+    }
+    const free = /(?:^|[-_:])free(?:$|[-_:])/i.test(m.name);
+    return {
+      name: m.name,
+      count: m.count,
+      family: m.family || 'Other',
+      tokens: m.tokens,
+      inputTokens: m.inputTokens,
+      outputTokens: m.outputTokens,
+      cacheReadTokens: m.cacheReadTokens,
+      cacheWriteTokens: m.cacheWriteTokens,
+      costUsd: 0,
+      listUsd: 0,
+      free,
+      unitInPerM: 0,
+      unitOutPerM: 0,
+      unitCachePerM: 0,
+      basis: 'unpriced'
+    };
+  }
+  function summarize(r, events, meta) {
     const task = blank(intents), opening = blank(intents), later = blank(intents);
-    const subject = blank(topics), words = blank(phrases), families = blank(models);
+    const subject = blank(topics), words = blank(phrases);
     const frequencies = blank(lexicon), axes = blank(domains);
     const byTool = new Map();
     const sessions = new Map(), projects = new Set(), agents = new Set(), lengths = [];
     const perMonth = r.months.map(()=>({tasks:blank(intents),tools:new Map()}));
     const templates = new Set();
     let short = 0, nudges = 0, tagged = 0, classified = 0, follow = 0, first = 0;
+    let totalChars = 0, totalWords = 0, maxLength = 0;
     const repeated = new Map();
     // Date order is significant for first requests, even for reverse-order archives.
     for (const e of events.slice().sort((a,b)=>a.ts-b.ts)) {
-      if (!sessions.has(e.session)) sessions.set(e.session, { n:0, days:new Set(), models:0, tokens:0 });
+      if (!sessions.has(e.session)) {
+        sessions.set(e.session, {
+          n: 0, days: new Set(), models: 0, tokens: 0,
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+          hasSplit: false, byModel: new Map()
+        });
+      }
       const s = sessions.get(e.session), data = e.signs;
       const date = new Date(e.ts), month = perMonth[date.getMonth()];
       month.tools.set(e.tool, (month.tools.get(e.tool) || 0) + 1);
@@ -145,7 +276,12 @@
       if (data) {
         if (data.project) projects.add(data.project);
         if (data.agent) agents.add(data.agent);
-        if (Number.isInteger(data.length) && data.length > 0) lengths.push(data.length);
+        if (Number.isInteger(data.length) && data.length > 0) {
+          lengths.push(data.length);
+          totalChars += data.length;
+          if (data.length > maxLength) maxLength = data.length;
+        }
+        if (Number.isInteger(data.words) && data.words > 0) totalWords += data.words;
       }
       // Repeated long templates count as activity but get one topical vote.
       if (data && !templates.has(data.template)) {
@@ -168,38 +304,172 @@
         else { follow++; update(later,data.i); }
         if (data.repeat) repeated.set(data.repeat, 1 + (repeated.get(data.repeat) || 0));
       }
-      s.models |= e.usage?.models || 0;
-      if (Number.isSafeInteger(e.usage?.tokens) && e.usage.tokens > 0) s.tokens = Math.max(s.tokens, e.usage.tokens);
+      const u = e.usage;
+      if (u && typeof u === 'object') {
+        s.models |= u.models || 0;
+        if (Array.isArray(u.byModel)) {
+          for (const bm of u.byModel) {
+            const clean = safeModel(bm?.name);
+            if (!clean) continue;
+            const fam = familyNameOf(clean, bm?.family);
+            const idx = familyIndex.get(fam);
+            if (idx !== undefined) s.models |= (1 << idx);
+            let cur = s.byModel.get(clean);
+            if (!cur) {
+              cur = {
+                name: clean, family: fam, tokens: 0,
+                inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+                hasSplit: false
+              };
+              s.byModel.set(clean, cur);
+            }
+            const t = safeInt(bm.tokens);
+            if (t >= cur.tokens) {
+              cur.tokens = t;
+              cur.inputTokens = safeInt(bm.inputTokens);
+              cur.outputTokens = safeInt(bm.outputTokens);
+              cur.cacheReadTokens = safeInt(bm.cacheReadTokens);
+              cur.cacheWriteTokens = safeInt(bm.cacheWriteTokens);
+              cur.hasSplit = Boolean(bm.hasSplit && (cur.inputTokens + cur.outputTokens + cur.cacheReadTokens + cur.cacheWriteTokens) > 0);
+            }
+          }
+        }
+        const tok = safeInt(u.tokens);
+        if (tok > s.tokens) {
+          s.tokens = tok;
+          s.inputTokens = safeInt(u.inputTokens);
+          s.outputTokens = safeInt(u.outputTokens);
+          s.cacheReadTokens = safeInt(u.cacheReadTokens);
+          s.cacheWriteTokens = safeInt(u.cacheWriteTokens);
+          s.hasSplit = Boolean(u.hasSplit && (s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens) > 0);
+        }
+      }
     }
     let deepInputs = 0, multiDay = 0, modelSessions = 0, tokenSessions = 0, tokens = 0, peakTokens = 0;
+    let totalInput = 0, totalOutput = 0, totalCacheRead = 0, totalCacheWrite = 0;
     const sizes = [];
+    const perModel = new Map();
+    const perFamilySessions = new Map();
+    function addFamilySession(fam) {
+      perFamilySessions.set(fam, (perFamilySessions.get(fam) || 0) + 1);
+    }
+    function ensureModel(name, family) {
+      let m = perModel.get(name);
+      if (!m) {
+        m = {
+          name, family, count: 0, tokens: 0,
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+          splitTokens: 0
+        };
+        perModel.set(name, m);
+      }
+      return m;
+    }
     for (const s of sessions.values()) {
       if (s.n > 20) deepInputs += s.n;
       if (s.days.size > 1) multiDay++;
-      if (s.models) { modelSessions++; update(families, s.models); }
-      if (s.tokens) { tokenSessions++; tokens += s.tokens; peakTokens = Math.max(peakTokens,s.tokens); }
+      if (s.byModel.size > 0) {
+        modelSessions++;
+        const seenFamilies = new Set();
+        for (const bm of s.byModel.values()) {
+          const m = ensureModel(bm.name, bm.family);
+          m.count++;
+          m.tokens += bm.tokens;
+          m.inputTokens += bm.inputTokens;
+          m.outputTokens += bm.outputTokens;
+          m.cacheReadTokens += bm.cacheReadTokens;
+          m.cacheWriteTokens += bm.cacheWriteTokens;
+          if (bm.hasSplit) m.splitTokens += bm.tokens;
+          seenFamilies.add(bm.family);
+        }
+        for (const fam of seenFamilies) addFamilySession(fam);
+      } else if (s.models) {
+        modelSessions++;
+        for (let i = 0; i < models.length; i++) {
+          if (s.models & (1 << i)) {
+            const fam = models[i][0];
+            addFamilySession(fam);
+            const m = ensureModel(fam, fam);
+            m.count++;
+          }
+        }
+      }
+      if (s.tokens) {
+        tokenSessions++;
+        tokens += s.tokens;
+        peakTokens = Math.max(peakTokens, s.tokens);
+        totalInput += s.inputTokens;
+        totalOutput += s.outputTokens;
+        totalCacheRead += s.cacheReadTokens;
+        totalCacheWrite += s.cacheWriteTokens;
+      }
       sizes.push(s.n);
     }
+    const modelList = [...perModel.values()]
+      .map(priceModel)
+      .sort((a, b) => b.tokens - a.tokens || b.count - a.count || a.name.localeCompare(b.name));
+    const familyAgg = new Map();
+    for (const [fam, count] of perFamilySessions) {
+      familyAgg.set(fam, {
+        name: fam, count, models: 0, tokens: 0,
+        inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+        costUsd: 0, listUsd: 0
+      });
+    }
+    let totalCostRaw = 0, totalListRaw = 0;
+    for (const m of modelList) {
+      totalCostRaw += m.costUsd;
+      totalListRaw += m.listUsd;
+      let f = familyAgg.get(m.family);
+      if (!f) {
+        f = {
+          name: m.family, count: m.count, models: 0, tokens: 0,
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+          costUsd: 0, listUsd: 0
+        };
+        familyAgg.set(m.family, f);
+      }
+      f.models++;
+      f.tokens += m.tokens;
+      f.inputTokens += m.inputTokens;
+      f.outputTokens += m.outputTokens;
+      f.cacheReadTokens += m.cacheReadTokens;
+      f.cacheWriteTokens += m.cacheWriteTokens;
+      f.costUsd = roundUsd(f.costUsd + m.costUsd);
+      f.listUsd = roundUsd(f.listUsd + m.listUsd);
+    }
+    const modelFamilies = [...familyAgg.values()]
+      .sort((a, b) => b.tokens - a.tokens || b.count - a.count || a.name.localeCompare(b.name));
     let repeat = 0;
     for (const n of repeated.values()) repeat = Math.max(repeat,n);
     const shift = intents.map(([name],i) => ({name, first:opening[i], follow:later[i]}))
       .filter(v=>first >= 5 && follow >= 5 && v.follow >= 3 && v.follow/follow - v.first/first >= .02)
       .sort((a,b) => (b.follow-a.follow)/follow - (b.first-a.first)/first)[0] || null;
+    const createdSessions = Math.max(
+      r.sessions,
+      Number.isSafeInteger(meta?.createdSessions) ? meta.createdSessions : (Number.isSafeInteger(r.createdSessions) ? r.createdSessions : r.sessions)
+    );
+    const delegatedSessions = Number.isSafeInteger(meta?.delegatedSessions) && meta.delegatedSessions > 0 ? meta.delegatedSessions : 0;
     return {
       wordCloud:cloud(frequencies), radar:domains.map(([name],i)=>({name,count:axes[i]})),
       intents:rank(intents,task), topics:rank(topics,subject), phrases:rank(phrases,words,2).slice(0,6),
       classified, tagged, short, nudges, first, follow, shift, opening:rank(intents,opening)[0] || null, next:rank(intents,later)[0] || null,
       deepInputs, multiDay, median:median(sizes), medianLength:median(lengths), repeat:repeat >= 2 ? repeat : 0,
+      totalChars, totalWords, avgLength: lengths.length ? Math.round((totalChars / lengths.length) * 100) / 100 : 0, maxLength,
+      createdSessions, delegatedSessions,
       night:r.hours[23] + r.hours.slice(0,5).reduce((a,b)=>a+b,0),
       peakDay:r.daily.indexOf(Math.max(...r.daily)), projects:projects.size, agents:agents.size,
       toolTasks:[...byTool].map(([tool,counts])=>({tool,task:rank(intents,counts,3)[0]?.name || null})),
-      models:rank(models,families), modelSessions, tokenSessions, tokens, peakTokens,
+      models:modelList, modelFamilies, modelSessions, tokenSessions, tokens, peakTokens,
+      tokenBreakdown:{ input:totalInput, output:totalOutput, cacheRead:totalCacheRead, cacheWrite:totalCacheWrite, total:tokens },
+      totalCostUsd:roundUsd(totalCostRaw), totalListUsd:roundUsd(totalListRaw),
+      pricingSource:globalThis.WrappedPricing?.source || 'LiteLLM',
       months:perMonth.map(m=>({
         intent:rank(intents,m.tasks)[0] || null,
         tool:[...m.tools].filter(([name])=>tools.includes(name)).sort((a,b)=>b[1]-a[1])[0]?.[0] || null
       }))
     };
   }
-  globalThis.WrappedInsights = Object.freeze({ classify, summarize, tools:Object.freeze(tools),
+  globalThis.WrappedInsights = Object.freeze({ classify, summarize, countWords, tools:Object.freeze(tools),
     family:name => typeof name === 'string' ? mask(models, name.trim()) : 0 });
 })();
