@@ -249,16 +249,38 @@
 
     function direct(usage) {
       if (!usage || typeof usage !== 'object') return null;
-      const total = count(usage.total_tokens ?? usage.tokens);
-      const input = count(usage.input_tokens ?? usage.inputTokens ?? usage.prompt_tokens ?? usage.inputOther ?? usage.input_other);
-      const output = count(usage.output_tokens ?? usage.outputTokens ?? usage.completion_tokens ?? usage.output);
-      const openAICached = count(usage.cached_input_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens);
-      const additiveCached = count(usage.cache_read_input_tokens ?? usage.cacheReadTokens ?? usage.inputCacheRead ?? usage.input_cache_read);
+      const total = count(usage.total_tokens ?? usage.totalTokens ?? usage.tokens ?? usage.total ?? usage.totalTokenCount);
+      const input = count(usage.input_tokens ?? usage.inputTokens ?? usage.prompt_tokens ?? usage.promptTokenCount ?? usage.input ?? usage.inputOther ?? usage.input_other);
+      const output = count(usage.output_tokens ?? usage.outputTokens ?? usage.completion_tokens ?? usage.candidatesTokenCount ?? usage.output);
+      const openAICached = count(
+        usage.cached_input_tokens ??
+        usage.prompt_tokens_details?.cached_tokens ??
+        usage.input_tokens_details?.cached_tokens ??
+        usage.cachedContentTokenCount
+      );
+      const additiveCached = count(
+        usage.cache_read_input_tokens ??
+        usage.cacheReadTokens ??
+        usage.cacheRead ??
+        usage.inputCacheRead ??
+        usage.input_cache_read ??
+        usage.cache_read_tokens ??
+        usage.cache?.read ??
+        usage.cached
+      );
       const cacheRead = openAICached !== null ? openAICached : additiveCached;
-      const cacheWrite = count(usage.cache_creation_input_tokens ?? usage.cache_write_input_tokens ?? usage.cacheWriteTokens ?? usage.inputCacheCreation ?? usage.input_cache_creation);
+      const cacheWrite = count(
+        usage.cache_creation_input_tokens ??
+        usage.cache_write_input_tokens ??
+        usage.cacheWriteTokens ??
+        usage.cacheWrite ??
+        usage.inputCacheCreation ??
+        usage.input_cache_creation ??
+        usage.cache_write_tokens ??
+        usage.cache?.write
+      );
       const reasoning = count(usage.reasoning_output_tokens ?? usage.reasoningTokens ?? usage.completion_tokens_details?.reasoning_tokens);
       if (total === null && input === null && output === null && cacheRead === null && cacheWrite === null) return null;
-      const hasSplit = input !== null || output !== null || cacheRead !== null || cacheWrite !== null;
       const rawIn = input ?? 0;
       const outT = output ?? 0;
       const rawCR = cacheRead ?? 0;
@@ -273,7 +295,9 @@
       const inT = inclusiveCR
         ? Math.max(0, rawIn - cr - (cwInRaw ? cw : 0))
         : (cwInRaw ? Math.max(0, rawIn - cw) : rawIn);
-      const effTotal = total !== null ? total : (inT + outT + cr + cw);
+      const splitSum = inT + outT + cr + cw;
+      const effTotal = total !== null ? Math.max(total, splitSum) : splitSum;
+      const hasSplit = (input !== null || output !== null || cacheRead !== null || cacheWrite !== null) && (splitSum > 0 || effTotal === 0);
       if (!Number.isSafeInteger(effTotal) || effTotal > 1e12) return null;
       return {
         kind: 'direct',

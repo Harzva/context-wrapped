@@ -127,11 +127,14 @@ test('upgraded chapters showcase multi-model diversity, LiteLLM valuation, scale
     assert.match(modelText, /gpt-6-astra/);
     assert.match(modelText, /gpt-6\.1-sol/);
     assert.match(modelText, /\$21,574|LiteLLM/);
+    assert.match(modelText, /样本缓存命中率 98\.1%/);
+    assert.match(modelText, /预计省下 \$/);
 
     const tokenText = textsFor('tokens');
     assert.match(tokenText, /654\.78 亿/);
     assert.match(tokenText, /\$21,574/);
     assert.match(tokenText, /¥15\.64 万/);
+    assert.match(tokenText, /样本缓存命中率 98\.1%/);
 
     const finaleText = textsFor('finale');
     assert.match(finaleText, /3,818/);
@@ -193,6 +196,87 @@ test('upgraded chapters showcase multi-model diversity, LiteLLM valuation, scale
     }
     assert.match(renderedAll, /gpt-5\.4/);
     assert.doesNotMatch(renderedAll, /\/Users\/alice|private-model|sk-1234567890|evil\.example|unknown-private-corp|secret-phrase/);
+  } finally {
+    delete globalThis.ringTraces;
+  }
+});
+
+test('models chapter renders exact cache hit rate, hides savings under pricingHidden, and omits fake numbers when unsplit', () => {
+  globalThis.ringTraces = () => () => {};
+  try {
+    const exactReport = {
+      ...author,
+      archive: undefined,
+      insights: {
+        ...author.insights,
+        models: [
+          { name: 'gpt-5.4', count: 12, tokens: 1_020_000, inputTokens: 20_000, cacheReadTokens: 980_000, cacheWriteTokens: 0, outputTokens: 20_000 },
+          { name: 'claude-sonnet-4-5', count: 8, tokens: 530_000, inputTokens: 80_000, cacheReadTokens: 400_000, cacheWriteTokens: 20_000, outputTokens: 30_000 }
+        ],
+        tokenBreakdown: { input: 100_000, cacheRead: 1_380_000, cacheWrite: 20_000, output: 50_000 },
+        modelSessions: 20,
+        tokenSessions: 20,
+        tokens: 1_550_000,
+        peakTokens: 400_000
+      }
+    };
+
+    const renderScene = (rep, sceneName) => {
+      const p = plan(rep);
+      const idx = p.scenes.indexOf(sceneName);
+      assert.ok(idx >= 0, `missing scene ${sceneName}`);
+      const c = recorder();
+      const d = create(c, rep, false);
+      d((idx * 128 + 16) / 30);
+      return c.calls.map(call => String(call[0][0])).join(' | ');
+    };
+
+    // Overall exact hit rate: 1,380,000 / (1,380,000 + 100,000 + 20,000) = 92.0%
+    const modelText = renderScene(exactReport, 'model');
+    assert.match(modelText, /缓存命中率 92\.0%/);
+    assert.match(modelText, /预计省下 \$/);
+    assert.match(modelText, /缓存 98\.0%/);
+    assert.match(modelText, /缓存 80\.0%/);
+    const tokenText = renderScene(exactReport, 'tokens');
+    assert.match(tokenText, /实测缓存命中率 92\.0%/);
+
+    // pricingHidden hides dollar savings while keeping cache hit rate visible
+    const hiddenText = renderScene({ ...exactReport, pricingHidden: true }, 'model');
+    assert.match(hiddenText, /缓存命中率 92\.0%/);
+    assert.doesNotMatch(hiddenText, /预计省下|\$/);
+
+    // No split and no empiricalMix: zero fake cache hit rate text
+    const unsplitReport = {
+      ...author,
+      archive: undefined,
+      insights: {
+        ...author.insights,
+        models: [
+          { name: 'gpt-5.4', count: 5, tokens: 500_000 },
+          { name: 'claude-sonnet-4-5', count: 3, tokens: 300_000 }
+        ],
+        tokenBreakdown: null,
+        modelSessions: 8,
+        tokenSessions: 8,
+        tokens: 800_000,
+        peakTokens: 200_000
+      }
+    };
+    const unsplitText = renderScene(unsplitReport, 'model');
+    assert.doesNotMatch(unsplitText, /缓存命中率|样本缓存命中率/);
+
+    // Solo model with exact split renders cache hit rate cleanly
+    const soloExact = {
+      ...exactReport,
+      insights: {
+        ...exactReport.insights,
+        models: [exactReport.insights.models[0]],
+        tokenBreakdown: { input: 20_000, cacheRead: 980_000, cacheWrite: 0, output: 20_000 }
+      }
+    };
+    const soloText = renderScene(soloExact, 'model');
+    assert.match(soloText, /缓存命中率 98\.0%/);
+    assert.match(soloText, /预计省下 \$/);
   } finally {
     delete globalThis.ringTraces;
   }

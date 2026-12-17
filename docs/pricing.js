@@ -568,6 +568,171 @@
     };
   }
 
+  function cacheHitRate(cacheRead, uncachedInput, cacheWrite) {
+    const cr = safePos(cacheRead);
+    const inp = safePos(uncachedInput);
+    const cw = safePos(cacheWrite);
+    const promptTotal = cr + inp + cw;
+    return promptTotal > 0 ? cr / promptTotal : null;
+  }
+
+  function resolveMix(mix) {
+    if (mix && typeof mix === 'object') {
+      const i = safePos(mix.input);
+      const cr = safePos(mix.cacheRead);
+      const cw = safePos(mix.cacheWrite);
+      const o = safePos(mix.output);
+      const sum = i + cr + cw + o;
+      if (sum > 0) {
+        return { input: i / sum, cacheRead: cr / sum, cacheWrite: cw / sum, output: o / sum };
+      }
+    }
+    return BLEND_RATIO;
+  }
+
+  function cacheSavings(entry) {
+    const e = entry && typeof entry === 'object' ? entry : {};
+    const rawModel = e.model ?? e.name ?? '';
+    const clean = cleanModel(rawModel);
+    const rate = lookup(rawModel);
+
+    const rawIn = safePos(e.inputTokens);
+    const rawOut = safePos(e.outputTokens);
+    const rawCR = safePos(e.cacheReadTokens);
+    const rawCW = safePos(e.cacheWriteTokens);
+    const splitSum = rawIn + rawOut + rawCR + rawCW;
+    const rawTotal = safePos(e.tokens);
+
+    if (splitSum > 0) {
+      const hitRate = cacheHitRate(rawCR, rawIn, rawCW);
+      if (!rate.matched) {
+        return {
+          model: clean,
+          key: rate.key,
+          family: rate.family,
+          matched: false,
+          free: rate.free,
+          basis: 'unpriced',
+          hitRate,
+          noCacheUsd: 0,
+          actualUsd: 0,
+          savedUsd: 0,
+          savedCny: 0
+        };
+      }
+      if (rate.free) {
+        return {
+          model: clean,
+          key: rate.key,
+          family: rate.family,
+          matched: true,
+          free: true,
+          basis: 'exact',
+          hitRate,
+          noCacheUsd: 0,
+          actualUsd: 0,
+          savedUsd: 0,
+          savedCny: 0
+        };
+      }
+      const noCacheUsd = ((rawIn + rawCR + rawCW) * rate.inputPerM + rawOut * rate.outputPerM) / 1e6;
+      const actualUsd = (
+        rawIn * rate.inputPerM +
+        rawOut * rate.outputPerM +
+        rawCR * rate.cacheReadPerM +
+        rawCW * rate.cacheWritePerM
+      ) / 1e6;
+      const savedUsd = Math.max(0, noCacheUsd - actualUsd);
+      return {
+        model: clean,
+        key: rate.key,
+        family: rate.family,
+        matched: true,
+        free: false,
+        basis: 'exact',
+        hitRate,
+        noCacheUsd,
+        actualUsd,
+        savedUsd,
+        savedCny: savedUsd * FX_CNY
+      };
+    }
+
+    if (rawTotal > 0) {
+      const mix = resolveMix(e.empiricalMix);
+      const inT = rawTotal * mix.input;
+      const crT = rawTotal * mix.cacheRead;
+      const cwT = rawTotal * mix.cacheWrite;
+      const outT = rawTotal * mix.output;
+      const hitRate = cacheHitRate(crT, inT, cwT);
+      if (!rate.matched) {
+        return {
+          model: clean,
+          key: rate.key,
+          family: rate.family,
+          matched: false,
+          free: rate.free,
+          basis: 'unpriced',
+          hitRate,
+          noCacheUsd: 0,
+          actualUsd: 0,
+          savedUsd: 0,
+          savedCny: 0
+        };
+      }
+      if (rate.free) {
+        return {
+          model: clean,
+          key: rate.key,
+          family: rate.family,
+          matched: true,
+          free: true,
+          basis: 'estimated',
+          hitRate,
+          noCacheUsd: 0,
+          actualUsd: 0,
+          savedUsd: 0,
+          savedCny: 0
+        };
+      }
+      const actualUsd = (
+        inT * rate.inputPerM +
+        outT * rate.outputPerM +
+        crT * rate.cacheReadPerM +
+        cwT * rate.cacheWritePerM
+      ) / 1e6;
+      const savedUsd = (crT * Math.max(0, rate.inputPerM - rate.cacheReadPerM)) / 1e6;
+      const noCacheUsd = actualUsd + savedUsd;
+      return {
+        model: clean,
+        key: rate.key,
+        family: rate.family,
+        matched: true,
+        free: false,
+        basis: 'estimated',
+        hitRate,
+        noCacheUsd,
+        actualUsd,
+        savedUsd,
+        savedCny: savedUsd * FX_CNY
+      };
+    }
+
+    return {
+      model: clean,
+      key: rate.key,
+      family: rate.family,
+      matched: rate.matched,
+      free: rate.free,
+      basis: rate.matched ? 'exact' : 'unpriced',
+      hitRate: null,
+      noCacheUsd: 0,
+      actualUsd: 0,
+      savedUsd: 0,
+      savedCny: 0
+    };
+  }
+
   function formatUsd(n) {
     if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return '$0';
     if (n < 0.01) return '<$0.01';
@@ -614,6 +779,8 @@
     isKnown,
     lookup,
     estimate,
+    cacheHitRate,
+    cacheSavings,
     formatUsd,
     formatCny,
     formatTokens,

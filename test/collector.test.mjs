@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import '../docs/pricing.js';
 import { redactSecrets } from '../local/collectors/redactor.js';
-import { classifyMessage } from '../local/collectors/classifier.js';
+import { classifyMessage, extractUsageTokens } from '../local/collectors/classifier.js';
 import { parseSourceFilter, sanitizeSourcePath } from '../local/collectors/sources/filter.js';
 import { buildShardRecords } from '../local/collectors/bridge.js';
 
@@ -58,6 +58,13 @@ function buildFakeHome(t) {
       message: `优化 UI 页面布局 API_KEY=${SECRET_KEY} token=${SECRET_GH} Bearer ${SECRET_JWT} password=${SECRET_PWD}`
     }},
     { type: 'event_msg', timestamp: '2026-05-01T10:00:05Z', payload: { type: 'user_message', message: '继续' } },
+    // Earlier cumulative snapshot (must be superseded by the larger later snapshot, never summed!)
+    { type: 'event_msg', timestamp: '2026-05-01T10:00:06Z', payload: {
+      type: 'token_count',
+      info: {
+        total_token_usage: { input_tokens: 400000, cached_input_tokens: 350000, output_tokens: 50000, total_tokens: 450000 }
+      }
+    }},
     { type: 'event_msg', timestamp: '2026-05-01T10:00:08Z', payload: {
       type: 'token_count',
       info: {
@@ -96,9 +103,14 @@ function buildFakeHome(t) {
   writeJsonl(claudeFile, [
     { type: 'user', sessionId: 'cl-1', cwd: '/Users/alice/projects/beta-web', timestamp: '2026-05-04T14:00:00Z',
       message: { role: 'user', content: '重构前端卡片样式并继续优化' } },
+    { type: 'assistant', sessionId: 'cl-1', timestamp: '2026-05-04T14:00:04Z', message: {
+      id: 'm-cl-1', role: 'assistant', model: 'claude-sonnet-4-5',
+      usage: { input_tokens: 50000, output_tokens: 2000, cache_read_input_tokens: 440000, cache_creation_input_tokens: 10000 }
+    }},
+    // Same message id with final larger output replaces streaming chunk instead of double-counting
     { type: 'assistant', sessionId: 'cl-1', timestamp: '2026-05-04T14:00:05Z', message: {
       id: 'm-cl-1', role: 'assistant', model: 'claude-sonnet-4-5',
-      usage: { input_tokens: 50000, output_tokens: 10000, cache_read_input_tokens: 440000 }
+      usage: { input_tokens: 50000, output_tokens: 10000, cache_read_input_tokens: 440000, cache_creation_input_tokens: 10000 }
     }}
   ]);
 
@@ -247,31 +259,148 @@ test('collector helpers redact secrets, validate source filters, and sanitize pa
   assert.equal(sanitizeSourcePath('/Users/alice/.claude', '/Users/alice'), '~/.claude');
   assert.equal(sanitizeSourcePath('/Volumes/ExtDrive/codex', '/Users/alice'), '<volume>/codex');
 
-  // Bridge must feed ONLY usage.total_tokens (never combined cache+input as input_tokens)
+  // Bridge emits exact split when hasSplit=true, and ONLY usage.total_tokens when hasSplit=false
   const { shards } = buildShardRecords({
     records: [{
       id: 'r1', software: 'Codex', runtime: 'codex', agent: 'Codex (default)',
       sessionId: 's1', timestamp: '2026-05-01T00:00:00Z', text: 'hello', project: '未归属工程'
+    }, {
+      id: 'r2', software: 'Codex', runtime: 'codex', agent: 'Codex (default)',
+      sessionId: 's2', timestamp: '2026-05-02T00:00:00Z', text: 'world', project: 'demo'
     }],
     delegated: [{
       id: 'd1', software: 'Bot Studio', runtime: 'botstudio', sessionId: 'sd1', timestamp: '2026-05-01T00:00:00Z'
     }],
     sessionMetrics: [{
       sessionId: 's1', software: 'Codex', runtime: 'codex', agent: 'Codex (default)',
-      model: 'gpt-5.3-codex', totalTokens: 123456.4, inputTokens: 120000, outputTokens: 3456,
+      model: 'gpt-5.3-codex', totalTokens: 123456.4, inputTokens: 120000, outputTokens: 3456, hasSplit: false,
       humanInputs: 1, delegatedInputs: 0, lastTimestamp: '2026-05-01T00:00:00Z'
+    }, {
+      sessionId: 's2', software: 'Codex', runtime: 'codex', agent: 'Codex (default)',
+      model: 'gpt-5.3-codex', totalTokens: 1000000, inputTokens: 50000, cacheReadTokens: 850000,
+      cacheWriteTokens: 0, outputTokens: 100000, hasSplit: true,
+      humanInputs: 1, delegatedInputs: 0, lastTimestamp: '2026-05-02T00:00:00Z'
     }, {
       sessionId: 'sd1', software: 'Bot Studio', runtime: 'botstudio', agent: 'Bot Studio',
       model: 'gpt-5.3-codex', totalTokens: 50000, humanInputs: 0, delegatedInputs: 1,
       lastTimestamp: '2026-05-01T00:00:00Z'
     }]
   });
-  const humanShard = shards.find(s => s.classification === 'human');
+  const humanShard = shards.find(s => s.id === 'r1');
   assert.equal('project' in humanShard, false, 'unassigned project placeholder must not be passed');
   const metricShards = shards.filter(s => s.classification === 'metric');
-  assert.equal(metricShards.length, 1, 'delegated-only session metric must be skipped');
-  assert.deepEqual(metricShards[0].usage, { total_tokens: 123456 });
-  assert.equal('input_tokens' in metricShards[0].usage, false);
+  assert.equal(metricShards.length, 2, 'delegated-only session metric must be skipped');
+  const noSplitMetric = metricShards.find(s => s.sessionId === 's1');
+  assert.deepEqual(noSplitMetric.usage, { total_tokens: 123456 });
+  assert.equal('input_tokens' in noSplitMetric.usage, false);
+  const splitMetric = metricShards.find(s => s.sessionId === 's2');
+  assert.deepEqual(splitMetric.usage, {
+    input_tokens: 50000,
+    cache_read_input_tokens: 850000,
+    cache_creation_input_tokens: 0,
+    output_tokens: 100000,
+    total_tokens: 1000000
+  });
+});
+
+test('extractUsageTokens accurately splits inclusive (OpenAI/Codex/Gemini/WorkBuddy/ZCode) vs exclusive (Claude/Kimi/OpenCode/Pi/Hermes) formats', () => {
+  // 1. OpenAI Codex inclusive cached_input_tokens + reasoning_output_tokens (must not double-count reasoning)
+  assert.deepEqual(
+    extractUsageTokens({
+      input_tokens: 900000,
+      cached_input_tokens: 850000,
+      cache_write_input_tokens: 0,
+      output_tokens: 100000,
+      reasoning_output_tokens: 40000,
+      total_tokens: 1000000
+    }),
+    { inputTokens: 50000, cacheReadTokens: 850000, cacheWriteTokens: 0, outputTokens: 100000, totalTokens: 1000000, hasSplit: true }
+  );
+
+  // 2. OpenAI Chat Completions prompt_tokens_details.cached_tokens (inclusive)
+  assert.deepEqual(
+    extractUsageTokens({
+      prompt_tokens: 20000,
+      completion_tokens: 1000,
+      prompt_tokens_details: { cached_tokens: 18000 },
+      total_tokens: 21000
+    }),
+    { inputTokens: 2000, cacheReadTokens: 18000, cacheWriteTokens: null, outputTokens: 1000, totalTokens: 21000, hasSplit: true }
+  );
+
+  // 3. Gemini SDK cachedContentTokenCount (inclusive) & Gemini CLI cached + thoughts
+  assert.deepEqual(
+    extractUsageTokens({
+      promptTokenCount: 10000,
+      cachedContentTokenCount: 8000,
+      candidatesTokenCount: 500,
+      totalTokenCount: 10500
+    }),
+    { inputTokens: 2000, cacheReadTokens: 8000, cacheWriteTokens: null, outputTokens: 500, totalTokens: 10500, hasSplit: true }
+  );
+  assert.deepEqual(
+    extractUsageTokens({ input: 10000, cached: 8000, output: 500, thoughts: 100, total: 10600 }),
+    { inputTokens: 2000, cacheReadTokens: 8000, cacheWriteTokens: null, outputTokens: 600, totalTokens: 10600, hasSplit: true }
+  );
+
+  // 4. Anthropic Claude exclusive cache_read_input_tokens + cache_creation_input_tokens
+  assert.deepEqual(
+    extractUsageTokens({
+      input_tokens: 50000,
+      output_tokens: 10000,
+      cache_read_input_tokens: 440000,
+      cache_creation_input_tokens: 20000
+    }),
+    { inputTokens: 50000, cacheReadTokens: 440000, cacheWriteTokens: 20000, outputTokens: 10000, totalTokens: 520000, hasSplit: true }
+  );
+
+  // 5. Kimi Code exclusive inputOther / inputCacheRead / inputCacheCreation
+  assert.deepEqual(
+    extractUsageTokens({ inputOther: 851, output: 33, inputCacheRead: 12288, inputCacheCreation: 0 }),
+    { inputTokens: 851, cacheReadTokens: 12288, cacheWriteTokens: 0, outputTokens: 33, totalTokens: 13172, hasSplit: true }
+  );
+
+  // 6. OpenCode exclusive cache.read + additive reasoning vs ZCode inclusive total = input + output
+  assert.deepEqual(
+    extractUsageTokens({ input: 1895, output: 66, reasoning: 64, cache: { read: 4672, write: 0 } }),
+    { inputTokens: 1895, cacheReadTokens: 4672, cacheWriteTokens: 0, outputTokens: 130, totalTokens: 6697, hasSplit: true }
+  );
+  assert.deepEqual(
+    extractUsageTokens({ total: 28896, input: 28629, output: 267, reasoning: 0, cache: { read: 26624, write: 0 } }),
+    { inputTokens: 2005, cacheReadTokens: 26624, cacheWriteTokens: 0, outputTokens: 267, totalTokens: 28896, hasSplit: true }
+  );
+
+  // 7. WorkBuddy / CodeBuddy inclusive total_tokens = input_tokens + output_tokens
+  assert.deepEqual(
+    extractUsageTokens({ input_tokens: 34774, output_tokens: 316, total_tokens: 35090, cache_read_input_tokens: 8028 }),
+    { inputTokens: 26746, cacheReadTokens: 8028, cacheWriteTokens: null, outputTokens: 316, totalTokens: 35090, hasSplit: true }
+  );
+
+  // 8. Pi exclusive cacheRead with reasoning already included in output
+  assert.deepEqual(
+    extractUsageTokens({ input: 1885, output: 56, cacheRead: 768, cacheWrite: 0, totalTokens: 2709, reasoning: 11 }),
+    { inputTokens: 1885, cacheReadTokens: 768, cacheWriteTokens: 0, outputTokens: 56, totalTokens: 2709, hasSplit: true }
+  );
+
+  // 9. Hermes exclusive cache_read_tokens / cache_write_tokens
+  assert.deepEqual(
+    extractUsageTokens({ input_tokens: 30251, output_tokens: 2482, cache_read_tokens: 65920, cache_write_tokens: 0, reasoning_tokens: 0 }),
+    { inputTokens: 30251, cacheReadTokens: 65920, cacheWriteTokens: 0, outputTokens: 2482, totalTokens: 98653, hasSplit: true }
+  );
+
+  // 10. Explicit opts.inclusiveInput override and total-only zero-split fallback
+  assert.deepEqual(
+    extractUsageTokens({ input_tokens: 1000, cache_read_input_tokens: 700, output_tokens: 100 }, { inclusiveInput: true }),
+    { inputTokens: 300, cacheReadTokens: 700, cacheWriteTokens: null, outputTokens: 100, totalTokens: 1100, hasSplit: true }
+  );
+  assert.deepEqual(
+    extractUsageTokens({ total_tokens: 150000 }),
+    { inputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, outputTokens: null, totalTokens: 150000, hasSplit: false }
+  );
+  assert.deepEqual(
+    extractUsageTokens(null),
+    { inputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, outputTokens: null, totalTokens: null, hasSplit: false }
+  );
 });
 
 test('--list-sources reports detected local agents with sanitized paths in text and --json modes', t => {
@@ -368,16 +497,60 @@ test('--scan-local aggregates multi-agent local logs + ChatGPT export with secre
     ['alpha-studio', 'beta-web', 'delta-cli', 'epsilon-api', 'gamma-desktop']
   );
 
-  // LiteLLM blended cache pricing check: Codex 1M tokens must use blended rate (~$0.25/M, NOT uncached $1.75/M)
+  // Exact cache split & savings check: Codex 1M tokens (50K uncached in, 850K cacheRead, 100K out -> max snapshot, never summed!)
   const codexModel = stats.insights.models.find(m => m.name === 'gpt-5.3-codex');
   assert.ok(codexModel, 'expected gpt-5.3-codex model telemetry');
+  assert.equal(codexModel.basis, 'exact');
   assert.equal(codexModel.tokens, 1000000);
-  const expectedBlended = globalThis.WrappedPricing.estimate({ model: 'gpt-5.3-codex', tokens: 1000000 });
+  assert.equal(codexModel.inputTokens, 50000);
+  assert.equal(codexModel.cacheReadTokens, 850000);
+  assert.equal(codexModel.outputTokens, 100000);
+  assert.equal(codexModel.cacheHitRate, 0.9444);
+  const expectedCodex = globalThis.WrappedPricing.estimate({
+    model: 'gpt-5.3-codex', inputTokens: 50000, cacheReadTokens: 850000, cacheWriteTokens: 0, outputTokens: 100000
+  });
   assert.ok(
-    Math.abs(codexModel.costUsd - expectedBlended.actualUsd) < 0.005,
-    `expected blended LiteLLM cost ~${expectedBlended.actualUsd}, got ${codexModel.costUsd}`
+    Math.abs(codexModel.costUsd - expectedCodex.actualUsd) < 1e-5,
+    `expected exact Codex cost ${expectedCodex.actualUsd}, got ${codexModel.costUsd}`
   );
-  assert.ok(codexModel.costUsd < 0.5, 'must not price cached tokens as uncached input');
+  const expectedCodexSaved = globalThis.WrappedPricing.cacheSavings({
+    model: 'gpt-5.3-codex', inputTokens: 50000, cacheReadTokens: 850000, cacheWriteTokens: 0, outputTokens: 100000
+  }).savedUsd;
+  assert.ok(Math.abs(codexModel.cacheSavedUsd - expectedCodexSaved) < 1e-5);
+
+  // Claude streaming message ID dedup: 50K in + 440K cacheRead + 10K cacheWrite + 10K out = 510K (counted once!)
+  const claudeModel = stats.insights.models.find(m => m.name === 'claude-sonnet-4-5');
+  assert.ok(claudeModel, 'expected claude-sonnet-4-5 model telemetry');
+  assert.equal(claudeModel.basis, 'exact');
+  assert.equal(claudeModel.tokens, 510000);
+  assert.equal(claudeModel.inputTokens, 50000);
+  assert.equal(claudeModel.cacheReadTokens, 440000);
+  assert.equal(claudeModel.cacheWriteTokens, 10000);
+  assert.equal(claudeModel.outputTokens, 10000);
+  assert.equal(claudeModel.cacheHitRate, 0.88);
+  assert.ok(claudeModel.cacheSavedUsd > 0);
+
+  // ZCode exact split (deepseek-v4-flash: 20K in + 175K cacheRead + 5K out = 200K)
+  const zcodeModel = stats.insights.models.find(m => m.name === 'deepseek-v4-flash');
+  assert.ok(zcodeModel, 'expected deepseek-v4-flash model telemetry');
+  assert.equal(zcodeModel.basis, 'exact');
+  assert.equal(zcodeModel.inputTokens, 20000);
+  assert.equal(zcodeModel.cacheReadTokens, 175000);
+  assert.equal(zcodeModel.outputTokens, 5000);
+  assert.equal(zcodeModel.cacheHitRate, Math.round((175000 / 195000) * 1e4) / 1e4);
+
+  // OpenCode total-only fallback (qwen3-coder: 150K total_tokens only -> honest blended estimate, null cacheHitRate)
+  const openCodeModel = stats.insights.models.find(m => m.name === 'qwen3-coder');
+  assert.ok(openCodeModel, 'expected qwen3-coder model telemetry');
+  assert.equal(openCodeModel.basis, 'estimated');
+  assert.equal(openCodeModel.tokens, 150000);
+  assert.equal(openCodeModel.cacheHitRate, null);
+  assert.ok(openCodeModel.cacheSavedUsd > 0);
+
+  // Overall tokenBreakdown.cacheHitRate & totalCacheSavedUsd
+  const expectedOverallHit = Math.round(((850000 + 440000 + 175000) / (850000 + 440000 + 175000 + 50000 + 50000 + 20000 + 10000)) * 1e4) / 1e4;
+  assert.equal(stats.insights.tokenBreakdown.cacheHitRate, expectedOverallHit);
+  assert.ok(stats.insights.totalCacheSavedUsd > 0);
 
   // Multi-model detection across Claude, ZCode (DeepSeek), and OpenCode (Qwen)
   const modelNames = new Set(stats.insights.models.map(m => m.name));
@@ -399,7 +572,7 @@ test('--scan-local aggregates multi-agent local logs + ChatGPT export with secre
   assert.equal(hpStats.insights.portfolio.projectsRedacted, true);
   assert.deepEqual(hpStats.insights.portfolio.projects, []);
 
-  // 3. --hide-cost strips USD/CNY valuation & unit prices cleanly
+  // 3. --hide-cost strips USD/CNY valuation, unit prices & cacheSavedUsd cleanly while KEEPING cacheHitRate
   const hcRes = run(
     '--scan-local', '--home', home, '--hide-cost',
     '--stats', 'hc-stats.json', '--share', 'hc-share.html'
@@ -409,10 +582,14 @@ test('--scan-local aggregates multi-agent local logs + ChatGPT export with secre
   assert.equal(hcStats.pricingHidden, true);
   assert.equal(hcStats.insights.totalCostUsd, undefined);
   assert.equal(hcStats.insights.totalListUsd, undefined);
+  assert.equal(hcStats.insights.totalCacheSavedUsd, undefined);
+  assert.equal(hcStats.insights.tokenBreakdown.cacheHitRate, expectedOverallHit);
   for (const m of hcStats.insights.models) {
     assert.equal(m.costUsd, undefined);
+    assert.equal(m.cacheSavedUsd, undefined);
     assert.equal(m.unitInPerM, undefined);
   }
+  assert.equal(hcStats.insights.models.find(m => m.name === 'gpt-5.3-codex').cacheHitRate, 0.9444);
 
   // 4. --sources filters scan strictly to requested runtimes/sources
   const filtRes = run(
@@ -424,4 +601,147 @@ test('--scan-local aggregates multi-agent local logs + ChatGPT export with secre
   assert.deepEqual(filtStats.tools.map(x => x.name).sort(), ['OpenCode', 'ZCode']);
   assert.equal(filtStats.total, 2);
   assert.deepEqual(filtStats.insights.portfolio.projects.map(p => p.name).sort(), ['delta-cli', 'epsilon-api']);
+});
+
+test('projected Codex tail-read, SQLite-only fallback, Kimi wire dedup, and Hermes cache split work end-to-end', t => {
+  const root = mkdtempSync(join(tmpdir(), 'cw-cache-e2e-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, 'home');
+  const outDir = join(root, 'out');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(outDir, { recursive: true });
+
+  // 1. Codex with state_5.sqlite + thread_history_1.sqlite:
+  //    - Session `cx-proj` is fully projected -> tail-reads exact token_count from rollout JSONL!
+  //    - Session `cx-sqlonly` has NO rollout JSONL -> falls back honestly to state_5.sqlite tokens_used (hasSplit: false)!
+  const codexDir = join(home, '.codex');
+  mkdirSync(join(codexDir, 'sessions', '2026', '06'), { recursive: true });
+  const projRollout = join(codexDir, 'sessions', '2026', '06', 'rollout-cx-proj.jsonl');
+  writeJsonl(projRollout, [
+    { type: 'session_meta', timestamp: '2026-06-01T10:00:00Z', payload: { id: 'cx-proj', cwd: '/Users/alice/projects/proj-a', source: 'cli' } },
+    { type: 'turn_context', timestamp: '2026-06-01T10:00:01Z', payload: { model: 'gpt-5.4', turn_id: 'tp1' } },
+    { type: 'event_msg', timestamp: '2026-06-01T10:00:02Z', payload: { type: 'user_message', message: '验证投影会话尾扫缓存' } },
+    { type: 'event_msg', timestamp: '2026-06-01T10:00:09Z', payload: {
+      type: 'token_count',
+      info: { total_token_usage: { input_tokens: 200000, cached_input_tokens: 180000, output_tokens: 10000, total_tokens: 210000 } }
+    }}
+  ]);
+  const projSize = readFileSync(projRollout).length;
+  const ts1 = Date.parse('2026-06-01T10:00:09Z');
+  const ts2 = Date.parse('2026-06-02T10:00:09Z');
+
+  const sDb = new DatabaseSync(join(codexDir, 'state_5.sqlite'));
+  sDb.exec(`
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, name TEXT, title TEXT, cwd TEXT, source TEXT,
+      rollout_path TEXT, model TEXT, model_provider TEXT, tokens_used INTEGER, updated_at_ms INTEGER
+    );
+  `);
+  sDb.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    'cx-proj', 'Projected', 'Projected', '/Users/alice/projects/proj-a', 'cli', projRollout, 'gpt-5.4', 'openai', 210000, ts1
+  );
+  sDb.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    'cx-sqlonly', 'SqlOnly', 'SqlOnly', '/Users/alice/projects/proj-b', 'cli', '/nonexistent/rollout.jsonl', 'gpt-5.1', 'openai', 300000, ts2
+  );
+  sDb.close();
+
+  const hDb = new DatabaseSync(join(codexDir, 'thread_history_1.sqlite'));
+  hDb.exec(`
+    CREATE TABLE thread_history_projection_state (thread_id TEXT PRIMARY KEY, next_rollout_byte_offset INTEGER);
+    CREATE TABLE thread_turns (thread_id TEXT, turn_id TEXT, root_turn_id TEXT);
+    CREATE TABLE thread_items (thread_id TEXT, turn_id TEXT, item_id TEXT, rollout_ordinal INTEGER, created_at_ms INTEGER, item_json TEXT, item_type TEXT);
+  `);
+  hDb.prepare('INSERT INTO thread_history_projection_state VALUES (?, ?)').run('cx-proj', projSize + 10);
+  hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    'cx-proj', 'tp1', 'i1', 1, ts1, JSON.stringify({ text: '验证投影会话尾扫缓存' }), 'userMessage'
+  );
+  hDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    'cx-sqlonly', 'ts1', 'i2', 1, ts2, JSON.stringify({ text: '验证纯数据库回退逻辑' }), 'userMessage'
+  );
+  hDb.close();
+
+  // 2. Kimi Code wire session with duplicate usage.record + agent-loop model guard
+  const kimiWireDir = join(home, '.kimi-code', 'sessions', 'km-s1', 'agents', 'main');
+  mkdirSync(kimiWireDir, { recursive: true });
+  writeFileSync(join(home, '.kimi-code', 'sessions', 'km-s1', 'state.json'), JSON.stringify({
+    id: 'km-s1', cwd: '/Users/alice/projects/kimi-proj', createdAt: '2026-06-03T10:00:00Z'
+  }));
+  writeJsonl(join(kimiWireDir, 'wire.jsonl'), [
+    { type: 'llm.request', time: Date.parse('2026-06-03T10:00:01Z') / 1000, model: 'kimi-k2.5' },
+    { type: 'agent.message.appended', time: Date.parse('2026-06-03T10:00:02Z') / 1000,
+      message: { message: { role: 'user', content: [{ type: 'text', text: '检查 Kimi 缓存命中率' }] }, meta: { promptId: 'kp1', source: 'input' } } },
+    { type: 'usage.record', time: Date.parse('2026-06-03T10:00:05Z') / 1000, model: 'agent-loop',
+      usage: { inputOther: 10000, output: 2000, inputCacheRead: 90000, inputCacheCreation: 0 } },
+    // Duplicate usage.record at same timestamp must be deduped!
+    { type: 'usage.record', time: Date.parse('2026-06-03T10:00:05Z') / 1000, model: 'agent-loop',
+      usage: { inputOther: 10000, output: 2000, inputCacheRead: 90000, inputCacheCreation: 0 } }
+  ]);
+
+  // 3. Hermes SQLite with exact cache_read_tokens / cache_write_tokens
+  const hermesDir = join(home, '.hermes');
+  mkdirSync(hermesDir, { recursive: true });
+  const hmDb = new DatabaseSync(join(hermesDir, 'state.db'));
+  hmDb.exec(`
+    CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, source TEXT, model TEXT, parent_session_id TEXT,
+      started_at TEXT, ended_at TEXT, cwd TEXT, title TEXT,
+      input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER
+    );
+    CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp TEXT);
+  `);
+  hmDb.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+    'hm-1', 'cli', 'glm-5.3', null, '2026-06-04T10:00:00Z', '2026-06-04T10:05:00Z', '/Users/alice/projects/hermes-lab',
+    'Hermes Cache', 20000, 5000, 80000, 0, 0
+  );
+  hmDb.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?)').run(
+    1, 'hm-1', 'user', '核对 Hermes 缓存统计', '2026-06-04T10:01:00Z'
+  );
+  hmDb.close();
+
+  const res = spawnSync(process.execPath, [
+    cli, '--scan-local', '--home', home, '--year', '2026', '--stats', 'e2e-stats.json'
+  ], { cwd: outDir, encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } });
+  assert.ifError(res.error);
+  assert.equal(res.status, 0, res.stderr);
+
+  const stats = JSON.parse(readFileSync(join(outDir, 'e2e-stats.json'), 'utf8'));
+  const byName = new Map(stats.insights.models.map(m => [m.name, m]));
+
+  // Projected Codex session recovered exact split from rollout tail
+  const mProj = byName.get('gpt-5.4');
+  assert.ok(mProj, 'projected Codex gpt-5.4 missing');
+  assert.equal(mProj.basis, 'exact');
+  assert.equal(mProj.tokens, 210000);
+  assert.equal(mProj.inputTokens, 20000);
+  assert.equal(mProj.cacheReadTokens, 180000);
+  assert.equal(mProj.outputTokens, 10000);
+  assert.equal(mProj.cacheHitRate, 0.9);
+  assert.ok(mProj.cacheSavedUsd > 0);
+
+  // SQLite-only Codex session stayed honestly blended (hasSplit: false)
+  const mSqlOnly = byName.get('gpt-5.1');
+  assert.ok(mSqlOnly, 'SQLite-only Codex gpt-5.1 missing');
+  assert.equal(mSqlOnly.basis, 'estimated');
+  assert.equal(mSqlOnly.tokens, 300000);
+  assert.equal(mSqlOnly.cacheHitRate, null);
+
+  // Kimi wire deduped + preserved kimi-k2.5 over agent-loop
+  const mKimi = byName.get('kimi-k2.5');
+  assert.ok(mKimi, 'Kimi kimi-k2.5 missing');
+  assert.equal(mKimi.basis, 'exact');
+  assert.equal(mKimi.tokens, 102000);
+  assert.equal(mKimi.inputTokens, 10000);
+  assert.equal(mKimi.cacheReadTokens, 90000);
+  assert.equal(mKimi.outputTokens, 2000);
+  assert.equal(mKimi.cacheHitRate, 0.9);
+
+  // Hermes exact cache split
+  const mHermes = byName.get('glm-5.3');
+  assert.ok(mHermes, 'Hermes glm-5.3 missing');
+  assert.equal(mHermes.basis, 'exact');
+  assert.equal(mHermes.tokens, 105000);
+  assert.equal(mHermes.inputTokens, 20000);
+  assert.equal(mHermes.cacheReadTokens, 80000);
+  assert.equal(mHermes.outputTokens, 5000);
+  assert.equal(mHermes.cacheHitRate, 0.8);
 });

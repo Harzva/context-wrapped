@@ -179,15 +179,20 @@ export async function collectAllInputs(options = {}) {
     if (!prev) {
       metricsMap.set(k, { ...m, humanInputs: 0, delegatedInputs: 0 });
     } else {
+      const usePrev = Boolean(prev.hasSplit && prev.totalTokens != null);
+      const useCurr = Boolean(!usePrev && m.hasSplit && m.totalTokens != null);
       metricsMap.set(k, {
         ...prev,
         title: prev.title !== 'Untitled session' ? prev.title : m.title,
         project: prev.project !== '未归属工程' ? prev.project : m.project,
         model: prev.model || m.model,
         modelProvider: prev.modelProvider || m.modelProvider,
-        totalTokens: prev.totalTokens ?? m.totalTokens,
-        inputTokens: prev.inputTokens ?? m.inputTokens,
-        outputTokens: prev.outputTokens ?? m.outputTokens,
+        totalTokens: usePrev ? prev.totalTokens : (useCurr ? m.totalTokens : (prev.totalTokens ?? m.totalTokens)),
+        inputTokens: usePrev ? prev.inputTokens : (useCurr ? m.inputTokens : (prev.inputTokens ?? m.inputTokens)),
+        cacheReadTokens: usePrev ? prev.cacheReadTokens : (useCurr ? m.cacheReadTokens : (prev.cacheReadTokens ?? m.cacheReadTokens)),
+        cacheWriteTokens: usePrev ? prev.cacheWriteTokens : (useCurr ? m.cacheWriteTokens : (prev.cacheWriteTokens ?? m.cacheWriteTokens)),
+        outputTokens: usePrev ? prev.outputTokens : (useCurr ? m.outputTokens : (prev.outputTokens ?? m.outputTokens)),
+        hasSplit: Boolean(usePrev || useCurr),
         lastTimestamp:
           [prev.lastTimestamp, m.lastTimestamp].filter(Boolean).sort().pop() || null
       });

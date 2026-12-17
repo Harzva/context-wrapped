@@ -37,14 +37,18 @@ export function listLocalSources(options = {}) {
  * Converts a `collectAllInputs()` result into `WrappedParser` shard records:
  * - human records (`classification: 'human'`)
  * - delegated records (`classification: 'delegated'`)
- * - per-session metric records (`classification: 'metric'`, passing ONLY `usage.total_tokens`
- *   so LiteLLM blended cache pricing stays accurate instead of counting cached input as uncached).
+ * - per-session metric records (`classification: 'metric'`):
+ *   - emits exact split (`input_tokens` uncached, `cache_read_input_tokens`,
+ *     `cache_creation_input_tokens`, `output_tokens`, `total_tokens`) when `hasSplit` is true;
+ *   - emits ONLY `usage.total_tokens` when no split exists so LiteLLM blended cache
+ *     pricing stays accurate instead of counting cached input as uncached.
  */
 export function buildShardRecords(collection) {
   const shards = [];
   let humanInputs = 0;
   let delegatedInputs = 0;
   let metricRecords = 0;
+  const clampTok = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(1e12, Math.round(v)) : 0);
 
   for (const rec of collection?.records || []) {
     if (!rec || !rec.text) continue;
@@ -97,7 +101,26 @@ export function buildShardRecords(collection) {
       timestamp: sm.lastTimestamp
     };
     if (model) metric.model = model;
-    if (totalTokens !== null) {
+
+    if (sm.hasSplit) {
+      const uncachedInput = clampTok(sm.inputTokens);
+      const cacheRead = clampTok(sm.cacheReadTokens);
+      const cacheWrite = clampTok(sm.cacheWriteTokens);
+      const output = clampTok(sm.outputTokens);
+      const splitSum = uncachedInput + cacheRead + cacheWrite + output;
+      if (splitSum > 0) {
+        const effTotal = Math.min(1e12, Math.max(totalTokens || 0, splitSum));
+        metric.usage = {
+          input_tokens: uncachedInput,
+          cache_read_input_tokens: cacheRead,
+          cache_creation_input_tokens: cacheWrite,
+          output_tokens: output,
+          total_tokens: effTotal
+        };
+      } else if (totalTokens !== null) {
+        metric.usage = { total_tokens: totalTokens };
+      }
+    } else if (totalTokens !== null) {
       metric.usage = { total_tokens: totalTokens };
     }
     shards.push(metric);

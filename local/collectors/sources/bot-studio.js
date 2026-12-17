@@ -103,17 +103,19 @@ export async function collectBotStudioInputs(options = {}) {
 
   function upsertMetric(sessionId, patch) {
     const prev = sessionMetricsMap.get(sessionId);
-    const hasPrevTokens = prev?.totalTokens !== null && prev?.totalTokens !== undefined;
-    const hasPatchTokens = patch.totalTokens !== null && patch.totalTokens !== undefined;
-    const totalTokens = hasPrevTokens || hasPatchTokens
+    const prevHasTok = prev?.totalTokens !== null && prev?.totalTokens !== undefined && prev.totalTokens > 0;
+    const patchHasTok = patch.totalTokens !== null && patch.totalTokens !== undefined && patch.totalTokens > 0;
+    const totalTokens = prevHasTok || patchHasTok
       ? (prev?.totalTokens || 0) + (patch.totalTokens || 0)
       : null;
-    const inputTokens = prev?.inputTokens != null || patch.inputTokens != null
-      ? (prev?.inputTokens || 0) + (patch.inputTokens || 0)
-      : null;
-    const outputTokens = prev?.outputTokens != null || patch.outputTokens != null
-      ? (prev?.outputTokens || 0) + (patch.outputTokens || 0)
-      : null;
+    const hasSplit = (prevHasTok || patchHasTok)
+      ? (prevHasTok ? Boolean(prev.hasSplit) : true) && (patchHasTok ? Boolean(patch.hasSplit) : true)
+      : false;
+    const sumOpt = (a, b) => (a != null || b != null ? (a || 0) + (b || 0) : null);
+    const inputTokens = hasSplit ? sumOpt(prev?.inputTokens, patch.inputTokens) : null;
+    const cacheReadTokens = hasSplit ? sumOpt(prev?.cacheReadTokens, patch.cacheReadTokens) : null;
+    const cacheWriteTokens = hasSplit ? sumOpt(prev?.cacheWriteTokens, patch.cacheWriteTokens) : null;
+    const outputTokens = hasSplit ? sumOpt(prev?.outputTokens, patch.outputTokens) : null;
 
     sessionMetricsMap.set(
       sessionId,
@@ -130,7 +132,10 @@ export async function collectBotStudioInputs(options = {}) {
         modelProvider: patch.modelProvider ?? prev?.modelProvider,
         totalTokens,
         inputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
         outputTokens,
+        hasSplit,
         humanInputs: (prev?.humanInputs || 0) + (patch.humanDelta || 0),
         delegatedInputs: (prev?.delegatedInputs || 0) + (patch.delegatedDelta || 0),
         lastTimestamp:
@@ -515,7 +520,10 @@ export async function collectBotStudioInputs(options = {}) {
                 modelProvider: typeof row.provider === 'string' ? row.provider : null,
                 totalTokens: tok.totalTokens,
                 inputTokens: tok.inputTokens,
+                cacheReadTokens: tok.cacheReadTokens,
+                cacheWriteTokens: tok.cacheWriteTokens,
                 outputTokens: tok.outputTokens,
+                hasSplit: tok.hasSplit,
                 lastTimestamp: normalizeTimestamp(row.occurred_at)
               });
             }

@@ -332,7 +332,7 @@ function collectOpenCodeOrZCodeDb(spec, homeDir) {
       sourceMeta.status = 'available';
 
       const usageAccum = new Map();
-      const addSessionUsage = (sessionId, { model, provider, tokens, agentName, ts }) => {
+      const addSessionUsage = (sessionId, { model, provider, tokens, agentName, ts, messageId = null }) => {
         if (!sessionId) return;
         let acc = usageAccum.get(sessionId);
         if (!acc) {
@@ -341,9 +341,14 @@ function collectOpenCodeOrZCodeDb(spec, homeDir) {
             provider: null,
             agentName: null,
             inputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
             outputTokens: 0,
             totalTokens: 0,
+            splitTokens: 0,
             hasTokens: false,
+            hasSplit: false,
+            byMessageId: new Map(),
             humanInputs: 0,
             delegatedInputs: 0,
             lastTimestamp: null
@@ -354,11 +359,35 @@ function collectOpenCodeOrZCodeDb(spec, homeDir) {
         if (provider) acc.provider = provider;
         if (agentName) acc.agentName = agentName;
         if (ts && (!acc.lastTimestamp || ts > acc.lastTimestamp)) acc.lastTimestamp = ts;
-        if (tokens && tokens.totalTokens !== null) {
+        if (tokens && tokens.totalTokens !== null && tokens.totalTokens > 0) {
+          if (messageId) {
+            const prev = acc.byMessageId.get(messageId);
+            if (prev) {
+              const shouldReplace =
+                tokens.totalTokens > prev.totalTokens ||
+                (tokens.totalTokens === prev.totalTokens && tokens.hasSplit && !prev.hasSplit);
+              if (!shouldReplace) return;
+              acc.totalTokens = Math.max(0, acc.totalTokens - prev.totalTokens);
+              if (prev.hasSplit) {
+                acc.splitTokens = Math.max(0, acc.splitTokens - prev.totalTokens);
+                acc.inputTokens = Math.max(0, acc.inputTokens - (prev.inputTokens || 0));
+                acc.cacheReadTokens = Math.max(0, acc.cacheReadTokens - (prev.cacheReadTokens || 0));
+                acc.cacheWriteTokens = Math.max(0, acc.cacheWriteTokens - (prev.cacheWriteTokens || 0));
+                acc.outputTokens = Math.max(0, acc.outputTokens - (prev.outputTokens || 0));
+              }
+            }
+            acc.byMessageId.set(messageId, tokens);
+          }
           acc.hasTokens = true;
           acc.totalTokens += tokens.totalTokens;
-          if (tokens.inputTokens !== null) acc.inputTokens += tokens.inputTokens;
-          if (tokens.outputTokens !== null) acc.outputTokens += tokens.outputTokens;
+          if (tokens.hasSplit) {
+            acc.hasSplit = true;
+            acc.splitTokens += tokens.totalTokens;
+            acc.inputTokens += tokens.inputTokens || 0;
+            acc.cacheReadTokens += tokens.cacheReadTokens || 0;
+            acc.cacheWriteTokens += tokens.cacheWriteTokens || 0;
+            acc.outputTokens += tokens.outputTokens || 0;
+          }
         }
       };
 
@@ -381,7 +410,8 @@ function collectOpenCodeOrZCodeDb(spec, homeDir) {
             provider: typeof msgProvider === 'string' ? msgProvider : null,
             tokens: tok,
             agentName: typeof m?.agent === 'string' ? m.agent : null,
-            ts: msgTs
+            ts: msgTs,
+            messageId: r.id
           });
 
           if (m?.role !== 'user') continue;
@@ -448,7 +478,8 @@ function collectOpenCodeOrZCodeDb(spec, homeDir) {
             provider: typeof msgProvider === 'string' ? msgProvider : null,
             tokens: tok,
             agentName: typeof m?.agent === 'string' ? m.agent : null,
-            ts: msgTs
+            ts: msgTs,
+            messageId: r.id
           });
 
           if (r.type !== 'user' && r.type !== 'synthetic') continue;
@@ -495,6 +526,7 @@ function collectOpenCodeOrZCodeDb(spec, homeDir) {
       for (const [sid, sess] of sessionMap.entries()) {
         const acc = usageAccum.get(sid);
         const ts = acc?.lastTimestamp || normalizeTimestamp(sess.time_updated || sess.time_created);
+        const fullSplit = Boolean(acc?.hasTokens && acc.hasSplit && acc.splitTokens > 0 && acc.splitTokens === acc.totalTokens);
         sessionMetricsMap.set(
           sid,
           buildSessionMetric({
@@ -508,8 +540,11 @@ function collectOpenCodeOrZCodeDb(spec, homeDir) {
             model: acc?.model || null,
             modelProvider: acc?.provider || null,
             totalTokens: acc?.hasTokens ? acc.totalTokens : null,
-            inputTokens: acc?.hasTokens ? acc.inputTokens : null,
-            outputTokens: acc?.hasTokens ? acc.outputTokens : null,
+            inputTokens: fullSplit ? acc.inputTokens : null,
+            cacheReadTokens: fullSplit ? acc.cacheReadTokens : null,
+            cacheWriteTokens: fullSplit ? acc.cacheWriteTokens : null,
+            outputTokens: fullSplit ? acc.outputTokens : null,
+            hasSplit: fullSplit,
             humanInputs: acc?.humanInputs || 0,
             delegatedInputs: acc?.delegatedInputs || 0,
             lastTimestamp: ts
@@ -629,6 +664,8 @@ function collectHermesDb(spec, homeDir) {
         const tok = extractUsageTokens(s);
         const acc = perSession.get(s.id);
         const ts = acc?.lastTimestamp || normalizeTimestamp(s.ended_at || s.started_at);
+        const hasPosTotal = Boolean(tok.totalTokens && tok.totalTokens > 0);
+        const hasSplit = Boolean(hasPosTotal && tok.hasSplit);
         sessionMetrics.push(
           buildSessionMetric({
             sessionId: s.id,
@@ -640,9 +677,12 @@ function collectHermesDb(spec, homeDir) {
             homeDir,
             model: s.model || null,
             modelProvider: null,
-            totalTokens: tok.totalTokens && tok.totalTokens > 0 ? tok.totalTokens : null,
-            inputTokens: tok.totalTokens && tok.totalTokens > 0 ? tok.inputTokens : null,
-            outputTokens: tok.totalTokens && tok.totalTokens > 0 ? tok.outputTokens : null,
+            totalTokens: hasPosTotal ? tok.totalTokens : null,
+            inputTokens: hasSplit ? tok.inputTokens : null,
+            cacheReadTokens: hasSplit ? tok.cacheReadTokens : null,
+            cacheWriteTokens: hasSplit ? tok.cacheWriteTokens : null,
+            outputTokens: hasSplit ? tok.outputTokens : null,
+            hasSplit,
             humanInputs: acc?.humanInputs || 0,
             delegatedInputs: acc?.delegatedInputs || 0,
             lastTimestamp: ts

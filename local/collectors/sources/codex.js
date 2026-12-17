@@ -235,6 +235,50 @@ function inferRolloutSessionId(file, rolloutPathToId) {
   return uuidMatch ? uuidMatch[1] : baseName;
 }
 
+/**
+ * Fast bounded tail scan of a Codex rollout JSONL file to extract the latest
+ * cumulative `token_count.info.total_token_usage` without re-streaming huge files.
+ */
+function readTailTokenCount(filePath, fileSize) {
+  if (!Number.isFinite(fileSize) || fileSize <= 0) return null;
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const chunkSizes = [65536, 262144, 1048576];
+    let scannedFrom = fileSize;
+    let carry = '';
+    for (const size of chunkSizes) {
+      if (scannedFrom <= 0) break;
+      const start = Math.max(0, scannedFrom - size);
+      const len = scannedFrom - start;
+      const buf = Buffer.allocUnsafe(len);
+      const bytesRead = fs.readSync(fd, buf, 0, len, start);
+      if (bytesRead <= 0) break;
+      const text = buf.toString('utf8', 0, bytesRead) + carry;
+      const lines = text.split('\n');
+      carry = start > 0 ? lines.shift() : '';
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i];
+        if (!line.includes('"token_count"') || !line.includes('"total_token_usage"')) continue;
+        try {
+          const r = JSON.parse(line);
+          if (r?.type === 'event_msg' && r.payload?.type === 'token_count' && r.payload?.info?.total_token_usage) {
+            return r.payload.info.total_token_usage;
+          }
+        } catch {}
+      }
+      scannedFrom = start;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
 async function collectSingleCodexHome(spec) {
   const homeDir = spec.homeDir || os.homedir();
   const sourceMeta = {
@@ -272,6 +316,30 @@ async function collectSingleCodexHome(spec) {
       ? Number(dbMeta.tokens_used)
       : null;
     const dbTs = normalizeTimestamp(dbMeta?.updated_at_ms ?? dbMeta?.updated_at);
+
+    const patchHasSplit = Boolean(patch.hasSplit && patch.totalTokens !== null && patch.totalTokens !== undefined);
+    const prevHasSplit = Boolean(prev?.hasSplit && prev?.totalTokens !== null && prev?.totalTokens !== undefined);
+    let usePatchSplit = false;
+    let usePrevSplit = false;
+    if (patchHasSplit && prevHasSplit) {
+      if (patch.totalTokens >= prev.totalTokens) usePatchSplit = true;
+      else usePrevSplit = true;
+    } else if (patchHasSplit) {
+      usePatchSplit = true;
+    } else if (prevHasSplit) {
+      usePrevSplit = true;
+    }
+    const hasSplit = usePatchSplit || usePrevSplit;
+    const totalTokens = usePatchSplit
+      ? patch.totalTokens
+      : usePrevSplit
+        ? prev.totalTokens
+        : (patch.totalTokens ?? prev?.totalTokens ?? dbTokens ?? null);
+    const inputTokens = usePatchSplit ? patch.inputTokens : (usePrevSplit ? prev.inputTokens : null);
+    const cacheReadTokens = usePatchSplit ? patch.cacheReadTokens : (usePrevSplit ? prev.cacheReadTokens : null);
+    const cacheWriteTokens = usePatchSplit ? patch.cacheWriteTokens : (usePrevSplit ? prev.cacheWriteTokens : null);
+    const outputTokens = usePatchSplit ? patch.outputTokens : (usePrevSplit ? prev.outputTokens : null);
+
     const merged = buildSessionMetric({
       sessionId,
       software: 'Codex',
@@ -283,9 +351,12 @@ async function collectSingleCodexHome(spec) {
       project: patch.project ?? prev?.project,
       model: patch.model ?? prev?.model ?? dbMeta?.model,
       modelProvider: patch.modelProvider ?? prev?.modelProvider ?? dbMeta?.model_provider,
-      totalTokens: dbTokens ?? patch.totalTokens ?? prev?.totalTokens ?? null,
-      inputTokens: patch.inputTokens ?? prev?.inputTokens ?? null,
-      outputTokens: patch.outputTokens ?? prev?.outputTokens ?? null,
+      totalTokens,
+      inputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      outputTokens,
+      hasSplit,
       humanInputs: (prev?.humanInputs || 0) + (patch.humanDelta || 0),
       delegatedInputs: (prev?.delegatedInputs || 0) + (patch.delegatedDelta || 0),
       lastTimestamp:
@@ -325,7 +396,17 @@ async function collectSingleCodexHome(spec) {
         (historyIndex.itemsByThread.has(guessedSessionId) || projectedOffset > 0)
       ) {
         skippedFullyProjectedIds.add(guessedSessionId);
-        upsertSessionMetric(guessedSessionId, { lastTimestamp: normalizeTimestamp(null, st.mtimeMs) });
+        const tailUsage = readTailTokenCount(file, st.size);
+        const tailTok = tailUsage ? extractUsageTokens(tailUsage, { inclusiveInput: true }) : null;
+        upsertSessionMetric(guessedSessionId, {
+          totalTokens: tailTok?.totalTokens ?? null,
+          inputTokens: tailTok?.inputTokens ?? null,
+          cacheReadTokens: tailTok?.cacheReadTokens ?? null,
+          cacheWriteTokens: tailTok?.cacheWriteTokens ?? null,
+          outputTokens: tailTok?.outputTokens ?? null,
+          hasSplit: Boolean(tailTok?.hasSplit),
+          lastTimestamp: normalizeTimestamp(null, st.mtimeMs)
+        });
         continue;
       }
     }
@@ -337,7 +418,10 @@ async function collectSingleCodexHome(spec) {
     let sessionProvider = null;
     let sessionTokens = null;
     let sessionInputTokens = null;
+    let sessionCacheReadTokens = null;
+    let sessionCacheWriteTokens = null;
     let sessionOutputTokens = null;
+    let sessionHasSplit = false;
     let parentThreadId = null;
     let agentRole = null;
     let currentTurnId = null;
@@ -392,11 +476,19 @@ async function collectSingleCodexHome(spec) {
 
           if (r.type === 'event_msg') {
             if (p.type === 'token_count' && p.info?.total_token_usage) {
-              const tok = extractUsageTokens(p.info.total_token_usage);
-              if (tok.totalTokens !== null && (sessionTokens === null || tok.totalTokens > sessionTokens)) {
+              const tok = extractUsageTokens(p.info.total_token_usage, { inclusiveInput: true });
+              if (
+                tok.totalTokens !== null &&
+                (sessionTokens === null ||
+                  tok.totalTokens > sessionTokens ||
+                  (tok.totalTokens === sessionTokens && tok.hasSplit && !sessionHasSplit))
+              ) {
                 sessionTokens = tok.totalTokens;
                 sessionInputTokens = tok.inputTokens;
+                sessionCacheReadTokens = tok.cacheReadTokens;
+                sessionCacheWriteTokens = tok.cacheWriteTokens;
                 sessionOutputTokens = tok.outputTokens;
+                sessionHasSplit = tok.hasSplit;
               }
               return;
             }
@@ -537,7 +629,10 @@ async function collectSingleCodexHome(spec) {
       modelProvider: sessionProvider,
       totalTokens: sessionTokens,
       inputTokens: sessionInputTokens,
+      cacheReadTokens: sessionCacheReadTokens,
+      cacheWriteTokens: sessionCacheWriteTokens,
       outputTokens: sessionOutputTokens,
+      hasSplit: sessionHasSplit,
       humanDelta: fileHuman,
       delegatedDelta: fileDelegated,
       lastTimestamp: fileLastTs

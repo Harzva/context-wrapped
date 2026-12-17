@@ -433,57 +433,165 @@ export function makeInputRecord({
 }
 
 /**
- * Extracts normalized `{ inputTokens, outputTokens, totalTokens }` from heterogeneous
- * provider usage/token objects. Returns nulls when no numeric token counts exist.
+ * Extracts normalized `{ inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens, totalTokens, hasSplit }`
+ * from heterogeneous provider usage/token objects, keeping `inputTokens` strictly uncached.
+ * Returns nulls and `hasSplit: false` when no numeric token counts exist.
  */
-export function extractUsageTokens(usage) {
+export function extractUsageTokens(usage, opts = {}) {
   if (!usage || typeof usage !== 'object') {
-    return { inputTokens: null, outputTokens: null, totalTokens: null };
+    return {
+      inputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+      hasSplit: false
+    };
   }
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
   const inputBase =
     num(usage.input_tokens) ??
+    num(usage.inputTokens) ??
     num(usage.input) ??
     num(usage.inputOther) ??
-    num(usage.prompt_tokens);
-  const cacheRead =
+    num(usage.input_other) ??
+    num(usage.prompt_tokens) ??
+    num(usage.promptTokenCount);
+
+  const openAICached =
+    num(usage.cached_input_tokens) ??
+    num(usage.prompt_tokens_details?.cached_tokens) ??
+    num(usage.input_tokens_details?.cached_tokens) ??
+    num(usage.cachedContentTokenCount);
+
+  const otherCacheRead =
     num(usage.cache_read_input_tokens) ??
     num(usage.cacheRead) ??
+    num(usage.cacheReadTokens) ??
     num(usage.inputCacheRead) ??
+    num(usage.input_cache_read) ??
     num(usage.cache_read_tokens) ??
     num(usage.cache?.read) ??
     num(usage.cached);
+
+  const rawCacheRead = openAICached !== null ? openAICached : otherCacheRead;
+
   const cacheWrite =
     num(usage.cache_creation_input_tokens) ??
+    num(usage.cache_write_input_tokens) ??
     num(usage.cacheWrite) ??
+    num(usage.cacheWriteTokens) ??
     num(usage.inputCacheCreation) ??
+    num(usage.input_cache_creation) ??
     num(usage.cache_write_tokens) ??
     num(usage.cache?.write);
+
   const outputBase =
     num(usage.output_tokens) ??
+    num(usage.outputTokens) ??
     num(usage.output) ??
-    num(usage.completion_tokens);
+    num(usage.completion_tokens) ??
+    num(usage.candidatesTokenCount);
+
+  // OpenAI `reasoning_output_tokens` is a subset of `output_tokens` and must not be double-counted.
   const reasoning =
     num(usage.reasoning_tokens) ??
     num(usage.reasoning) ??
     num(usage.thoughts);
+
   const explicitTotal =
     num(usage.total_tokens) ??
     num(usage.totalTokens) ??
+    num(usage.totalTokenCount) ??
     num(usage.total) ??
     num(usage.tokens_used);
 
-  const hasInput = inputBase !== null || cacheRead !== null || cacheWrite !== null;
-  const hasOutput = outputBase !== null || reasoning !== null;
-  const inputTokens = hasInput ? (inputBase || 0) + (cacheRead || 0) + (cacheWrite || 0) : null;
-  const outputTokens = hasOutput ? (outputBase || 0) + (reasoning || 0) : null;
-  const computedTotal =
-    inputTokens !== null || outputTokens !== null
-      ? (inputTokens || 0) + (outputTokens || 0)
-      : null;
-  const totalTokens = explicitTotal !== null ? explicitTotal : computedTotal;
+  let outputTokens = null;
+  if (outputBase !== null || reasoning !== null) {
+    const outB = outputBase || 0;
+    const reas = reasoning || 0;
+    const reasoningAlreadyInOutput =
+      explicitTotal !== null &&
+      outputBase !== null &&
+      reas > 0 &&
+      (
+        (inputBase !== null && inputBase + outB === explicitTotal) ||
+        (inputBase !== null && inputBase + (rawCacheRead || 0) + (cacheWrite || 0) + outB === explicitTotal)
+      );
+    outputTokens = reasoningAlreadyInOutput ? outB : outB + reas;
+  }
 
-  return { inputTokens, outputTokens, totalTokens };
+  const explicitInclusive = opts?.inclusiveInput === true || openAICached !== null;
+  const explicitExclusive = opts?.inclusiveInput === false;
+  const inferredInclusive =
+    !explicitExclusive &&
+    explicitTotal !== null &&
+    inputBase !== null &&
+    outputTokens !== null &&
+    inputBase + outputTokens === explicitTotal &&
+    rawCacheRead !== null &&
+    rawCacheRead > 0 &&
+    inputBase >= rawCacheRead;
+
+  const isInclusive = explicitInclusive || inferredInclusive;
+
+  const cacheReadTokens = rawCacheRead !== null
+    ? (isInclusive && inputBase !== null ? Math.min(inputBase, rawCacheRead) : rawCacheRead)
+    : null;
+  const cacheWriteTokens = cacheWrite;
+
+  const crVal = cacheReadTokens || 0;
+  const cwVal = cacheWriteTokens || 0;
+  const cwInRaw =
+    !explicitExclusive &&
+    explicitTotal !== null &&
+    inputBase !== null &&
+    outputTokens !== null &&
+    inputBase + outputTokens === explicitTotal &&
+    cwVal > 0 &&
+    inputBase >= (isInclusive ? crVal : 0) + cwVal;
+
+  let inputTokens = null;
+  if (inputBase !== null) {
+    if (isInclusive) {
+      inputTokens = Math.max(0, inputBase - crVal - (cwInRaw ? cwVal : 0));
+    } else if (cwInRaw) {
+      inputTokens = Math.max(0, inputBase - cwVal);
+    } else {
+      inputTokens = inputBase;
+    }
+  } else if (cacheReadTokens !== null || cacheWriteTokens !== null) {
+    inputTokens = 0;
+  }
+
+  const hasAnySplitPart =
+    inputTokens !== null ||
+    cacheReadTokens !== null ||
+    cacheWriteTokens !== null ||
+    outputTokens !== null;
+
+  const computedTotal = hasAnySplitPart
+    ? (inputTokens || 0) + (cacheReadTokens || 0) + (cacheWriteTokens || 0) + (outputTokens || 0)
+    : null;
+
+  const totalTokens =
+    explicitTotal !== null
+      ? (computedTotal !== null ? Math.max(explicitTotal, computedTotal) : explicitTotal)
+      : computedTotal;
+
+  const hasSplit =
+    (cacheReadTokens !== null || cacheWriteTokens !== null || (inputTokens !== null && outputTokens !== null)) &&
+    (computedTotal > 0 || explicitTotal === null || explicitTotal === 0);
+
+  return {
+    inputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    outputTokens,
+    totalTokens,
+    hasSplit
+  };
 }
 
 /**
@@ -502,7 +610,10 @@ export function buildSessionMetric({
   modelProvider = null,
   totalTokens = null,
   inputTokens = null,
+  cacheReadTokens = null,
+  cacheWriteTokens = null,
   outputTokens = null,
+  hasSplit = false,
   humanInputs = 0,
   delegatedInputs = 0,
   lastTimestamp = null
@@ -517,6 +628,13 @@ export function buildSessionMetric({
     ? modelProvider.trim().slice(0, 128)
     : null;
   const normNum = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const normIn = normNum(inputTokens);
+  const normCR = normNum(cacheReadTokens);
+  const normCW = normNum(cacheWriteTokens);
+  const normOut = normNum(outputTokens);
+  const normHasSplit = Boolean(
+    hasSplit && (normCR !== null || normCW !== null || (normIn !== null && normOut !== null))
+  );
 
   return {
     sessionId: String(sessionId || 'unknown'),
@@ -528,8 +646,11 @@ export function buildSessionMetric({
     model: cleanModel,
     modelProvider: cleanProvider,
     totalTokens: normNum(totalTokens),
-    inputTokens: normNum(inputTokens),
-    outputTokens: normNum(outputTokens),
+    inputTokens: normIn,
+    cacheReadTokens: normCR,
+    cacheWriteTokens: normCW,
+    outputTokens: normOut,
+    hasSplit: normHasSplit,
     humanInputs: Number.isFinite(humanInputs) ? humanInputs : 0,
     delegatedInputs: Number.isFinite(delegatedInputs) ? delegatedInputs : 0,
     lastTimestamp: normalizeTimestamp(lastTimestamp)

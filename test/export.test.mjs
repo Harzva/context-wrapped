@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {runInNewContext} from 'node:vm';
 import {buildSite,reader} from '../bin/reader.mjs';
 import '../docs/pricing.js';
 import '../docs/persona.js';
@@ -27,6 +28,9 @@ test('the hosted site is reproducible and has no local generator or video assets
     assert.match(code,/pricing\.js/);
     assert.match(code,/persona\.js/);
     assert.match(code,/xray\.js/);
+    assert.match(code,/id="cache-band"/);
+    assert.match(code,/id="cache-hit-val"/);
+    assert.match(code,/id="cache-savings"/);
     assert.doesNotMatch(code,/<input|<select|<video|<form|data-action=|\.mp4\b|(?:app|parser|film|encode|usage)\.js/i);
   }
   const jsFiles = files.filter(d=>d.name.endsWith('.js')).map(d=>d.name);
@@ -334,4 +338,170 @@ test('MP4 rejects missing or reordered video and missing audio', () => {
   const silent=make();
   output(silent);
   assert.equal(silent.finish().type,'video/mp4');
+});
+
+test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, and honors pricingHidden', () => {
+  const storyCode = readFileSync(new URL('../docs/story.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(storyCode, /\.innerHTML\s*=/);
+
+  function makeNode(tag = 'div') {
+    const attrs = new Map();
+    const classes = new Set();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      hidden: false,
+      dataset: {},
+      style: { setProperty() {} },
+      children: [],
+      childNodes: [],
+      _text: '',
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c); },
+      classList: {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, f) { if (f === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (f) classes.add(c); else classes.delete(c); },
+        contains(c) { return classes.has(c); }
+      },
+      get textContent() {
+        return this.childNodes.length ? this.childNodes.map(c => c.textContent).join('') : this._text;
+      },
+      set textContent(v) {
+        this._text = String(v ?? '');
+        this.childNodes = [];
+        this.children = [];
+      },
+      append(...items) {
+        for (const item of items) {
+          this.childNodes.push(item);
+          if (item && item.tagName) this.children.push(item);
+        }
+      },
+      replaceChildren(...items) {
+        this._text = '';
+        this.childNodes = [];
+        this.children = [];
+        this.append(...items);
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener() {},
+      querySelectorAll() { return []; },
+      focus() {}
+    };
+    return node;
+  }
+
+  const ids = [
+    'model-story', 'model-label', 'model-hero', 'model-copy', 'model-basis',
+    'model-valuation', 'model-val-eyebrow', 'model-val-usd', 'model-val-cny', 'model-val-note',
+    'token-mix', 'cache-band', 'cache-hit-eyebrow', 'cache-hit-val', 'cache-tier', 'cache-tier-label',
+    'cache-formula', 'cache-savings', 'cache-sav-eyebrow', 'cache-sav-val', 'cache-sav-sub',
+    'token-mix-total', 'token-mix-bar', 'token-mix-legend',
+    'model-board-wrap', 'model-board', 'all-models', 'model-method', 'model-method-body',
+    'volume-strip', 'vol-sessions', 'vol-sessions-val', 'vol-sessions-sub',
+    'vol-chars', 'vol-chars-val', 'vol-chars-sub', 'vol-tokens', 'vol-tokens-val', 'vol-tokens-sub',
+    'vol-cost', 'vol-cost-val', 'vol-cost-sub',
+    'words-title', 'signature', 'voice-count', 'voice-nudge', 'voice-chart', 'voice-caption',
+    'follow-insight', 'depth-insight', 'archive-note', 'persona-studio', 'advice-list',
+    'notes-title', 'reading-notes', 'observations', 'report-owner', 'overview-lede', 'report-mode-note',
+    'month-title', 'month-narrative', 'rhythm-title', 'collab-title'
+  ];
+  const byId = new Map(ids.map(id => { const n = makeNode(); n.id = id; return [id, n]; }));
+  const document = {
+    body: makeNode('body'),
+    getElementById: id => byId.get(id) || null,
+    querySelectorAll: () => [],
+    createElement: tag => makeNode(tag),
+    createElementNS: (_, tag) => makeNode(tag),
+    createTextNode: text => ({ textContent: String(text ?? '') })
+  };
+  const sandbox = {
+    document,
+    WrappedPricing: globalThis.WrappedPricing,
+    WrappedPersona: globalThis.WrappedPersona,
+    WrappedChapters: { tips: () => [] },
+    globalThis: null
+  };
+  sandbox.globalThis = sandbox;
+  runInNewContext(storyCode, sandbox);
+  const Story = sandbox.WrappedStory;
+  assert.ok(Story && typeof Story.draw === 'function' && typeof Story.summarizeModels === 'function');
+
+  // 1. Harzva public empirical archive sample -> 98.1% empirical cache hit rate + large dollar savings
+  const exSummary = Story.summarizeModels(globalThis.WrappedExample);
+  assert.equal(exSummary.cacheHitMode, 'empirical');
+  assert.ok(Math.abs(exSummary.cacheHitRate - 0.9778 / (0.9778 + 0.0187)) < 1e-6);
+  assert.ok(exSummary.totalCacheSavedUsd > 100000);
+  Story.draw(globalThis.WrappedExample);
+  assert.equal(byId.get('cache-band').hidden, false);
+  assert.equal(byId.get('cache-band').dataset.tier, 'high');
+  assert.equal(byId.get('cache-hit-val').textContent, '98.1%');
+  assert.equal(byId.get('cache-tier-label').textContent, '极高复用');
+  assert.match(byId.get('cache-formula').textContent, /样本实测缓存命中率/);
+  assert.equal(byId.get('cache-savings').hidden, false);
+  assert.match(byId.get('cache-sav-val').textContent, /^\$[\d,]+$/);
+
+  // 2. Exact split local report with high & low hit-rate models + free model
+  const exactReport = {
+    ...globalThis.WrappedExample,
+    archive: undefined,
+    insights: {
+      ...globalThis.WrappedExample.insights,
+      models: [
+        { name: 'gpt-5.4', count: 10, tokens: 1_020_000, inputTokens: 20_000, cacheReadTokens: 980_000, cacheWriteTokens: 0, outputTokens: 20_000 },
+        { name: 'claude-sonnet-4-5', count: 5, tokens: 530_000, inputTokens: 180_000, cacheReadTokens: 300_000, cacheWriteTokens: 20_000, outputTokens: 30_000 },
+        { name: 'hy4-flash-free', count: 4, tokens: 400_000, inputTokens: 40_000, cacheReadTokens: 360_000, cacheWriteTokens: 0, outputTokens: 0, free: true }
+      ],
+      tokenBreakdown: { input: 240_000, cacheRead: 1_640_000, cacheWrite: 20_000, output: 50_000 },
+      modelSessions: 19,
+      tokenSessions: 19,
+      tokens: 1_950_000,
+      peakTokens: 500_000
+    }
+  };
+  Story.draw(exactReport);
+  assert.equal(byId.get('cache-band').hidden, false);
+  assert.equal(byId.get('cache-hit-val').textContent, '86.3%');
+  assert.equal(byId.get('cache-band').dataset.tier, 'high');
+  assert.match(byId.get('cache-formula').textContent, /实测缓存命中率/);
+  assert.doesNotMatch(byId.get('cache-formula').textContent, /样本实测/);
+  assert.equal(byId.get('cache-savings').hidden, false);
+  const boardText = byId.get('model-board').textContent;
+  assert.match(boardText, /缓存命中 98\.0%/);
+  assert.match(boardText, /缓存命中 60\.0%/);
+  assert.match(boardText, /缓存省 \$/);
+
+  // 3. pricingHidden (e.g. #share-pricing unchecked) hides dollar savings cleanly while keeping cache hit rate visible
+  Story.draw({ ...exactReport, pricingHidden: true });
+  assert.equal(byId.get('cache-band').hidden, false);
+  assert.equal(byId.get('cache-hit-val').textContent, '86.3%');
+  assert.equal(byId.get('cache-savings').hidden, true);
+  assert.equal(byId.get('cache-band').classList.contains('is-savings-hidden'), true);
+  assert.doesNotMatch(byId.get('cache-sav-val').textContent, /\$/);
+  assert.match(byId.get('model-board').textContent, /缓存命中 98\.0%/);
+  assert.doesNotMatch(byId.get('model-board').textContent, /缓存省 \$/);
+
+  // 4. Unsplit report with no empiricalMix hides cache band gracefully (zero fake numbers)
+  const unsplitReport = {
+    ...globalThis.WrappedExample,
+    archive: undefined,
+    insights: {
+      ...globalThis.WrappedExample.insights,
+      models: [{ name: 'gpt-5.4', count: 5, tokens: 500_000 }],
+      tokenBreakdown: null,
+      modelSessions: 5,
+      tokenSessions: 5,
+      tokens: 500_000,
+      peakTokens: 200_000
+    }
+  };
+  const unsplitSummary = Story.summarizeModels(unsplitReport);
+  assert.equal(unsplitSummary.cacheHitRate, null);
+  assert.equal(unsplitSummary.cacheHitMode, null);
+  Story.draw(unsplitReport);
+  assert.equal(byId.get('token-mix').hidden, true);
+  assert.equal(byId.get('cache-band').hidden, true);
 });

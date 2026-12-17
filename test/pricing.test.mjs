@@ -397,3 +397,125 @@ test('USD, CNY, token, and unit-price formatters handle boundaries cleanly', () 
   assert.equal(P.formatUnitPrice(P.lookup('unknown-private-name')), '未定价');
   assert.equal(P.formatUnitPrice(null), '未定价');
 });
+
+test('cacheHitRate computes industry-standard prompt cache hit rate and handles zero/invalid inputs', () => {
+  assert.equal(typeof P.cacheHitRate, 'function');
+
+  // Basic exact split: cacheRead / (cacheRead + uncachedInput + cacheWrite)
+  close(P.cacheHitRate(850_000, 50_000, 0), 850_000 / 900_000);
+  close(P.cacheHitRate(850_000, 50_000), 850_000 / 900_000);
+  close(P.cacheHitRate(6000, 300, 1000), 6000 / 7300);
+
+  // Empirical mix ratios
+  close(P.cacheHitRate(P.blendRatio.cacheRead, P.blendRatio.input, P.blendRatio.cacheWrite), 0.9778 / (0.9778 + 0.0187));
+
+  // Zero cacheRead with positive prompt input -> 0 (not null)
+  assert.equal(P.cacheHitRate(0, 10_000, 0), 0);
+  assert.equal(P.cacheHitRate(0, 0, 5_000), 0);
+  assert.equal(P.cacheHitRate(10_000, 0, 0), 1);
+
+  // No prompt tokens -> null
+  assert.equal(P.cacheHitRate(0, 0, 0), null);
+  assert.equal(P.cacheHitRate(null, undefined, NaN), null);
+  assert.equal(P.cacheHitRate(-100, -200, -300), null);
+  assert.equal(P.cacheHitRate(-50, 100, Infinity), 0);
+});
+
+test('cacheSavings computes exact split savings, blended estimated savings, free/unpriced zeroing, and write-surcharge clamping', () => {
+  assert.equal(typeof P.cacheSavings, 'function');
+
+  // 1. Exact split with cacheRead discount + cacheWrite surcharge (Claude Sonnet 4.5: in $3, out $15, cr $0.30, cw $3.75)
+  const cl = P.cacheSavings({
+    model: 'claude-sonnet-4-5',
+    inputTokens: 1_000_000,
+    outputTokens: 500_000,
+    cacheReadTokens: 10_000_000,
+    cacheWriteTokens: 1_000_000
+  });
+  assert.equal(cl.matched, true);
+  assert.equal(cl.free, false);
+  assert.equal(cl.basis, 'exact');
+  close(cl.hitRate, 10_000_000 / 12_000_000);
+  // noCache = (12M * 3 + 0.5M * 15) = $43.50; actual = (1*3 + 10*0.3 + 1*3.75 + 0.5*15) = $17.25; saved = $26.25
+  close(cl.noCacheUsd, 43.5);
+  close(cl.actualUsd, 17.25);
+  close(cl.savedUsd, 26.25);
+  close(cl.savedCny, 26.25 * P.FX_CNY);
+
+  // 2. Exact split when cacheWrite surcharge exceeds cacheRead discount -> savedUsd clamped to 0 (never negative)
+  const writeHeavy = P.cacheSavings({
+    model: 'claude-sonnet-4-5',
+    inputTokens: 100_000,
+    outputTokens: 50_000,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 2_000_000
+  });
+  assert.equal(writeHeavy.basis, 'exact');
+  assert.equal(writeHeavy.hitRate, 0);
+  assert.equal(writeHeavy.savedUsd, 0);
+  assert.ok(writeHeavy.actualUsd > writeHeavy.noCacheUsd);
+
+  // 3. Exact split for OpenAI Codex (gpt-5.3-codex: in $1.75, out $14, cr $0.175, cw $1.75)
+  const cx = P.cacheSavings({
+    model: 'gpt-5.3-codex',
+    inputTokens: 50_000,
+    outputTokens: 100_000,
+    cacheReadTokens: 850_000,
+    cacheWriteTokens: 0
+  });
+  assert.equal(cx.basis, 'exact');
+  close(cx.hitRate, 850_000 / 900_000);
+  close(cx.actualUsd, 1.63625);
+  close(cx.noCacheUsd, (900_000 * 1.75 + 100_000 * 14) / 1e6);
+  close(cx.savedUsd, (850_000 * (1.75 - 0.175)) / 1e6);
+
+  // 4. Blended total-tokens estimation (default blendRatio)
+  const est = P.cacheSavings({ model: 'gpt-5.4', tokens: 10_000_000 });
+  const gptRate = P.lookup('gpt-5.4');
+  const expCr = 10_000_000 * P.blendRatio.cacheRead;
+  const expEstSaved = (expCr * (gptRate.inputPerM - gptRate.cacheReadPerM)) / 1e6;
+  assert.equal(est.matched, true);
+  assert.equal(est.basis, 'estimated');
+  close(est.hitRate, P.blendRatio.cacheRead / (P.blendRatio.cacheRead + P.blendRatio.input));
+  close(est.savedUsd, expEstSaved);
+  close(est.noCacheUsd - est.actualUsd, est.savedUsd);
+  close(est.savedCny, expEstSaved * P.FX_CNY);
+
+  // 5. Blended total-tokens with custom empiricalMix
+  const customMix = { input: 0.2, cacheRead: 0.7, cacheWrite: 0, output: 0.1 };
+  const estCustom = P.cacheSavings({ model: 'gpt-5.4', tokens: 1_000_000, empiricalMix: customMix });
+  assert.equal(estCustom.basis, 'estimated');
+  close(estCustom.hitRate, 0.7 / 0.9);
+  close(estCustom.savedUsd, (700_000 * (gptRate.inputPerM - gptRate.cacheReadPerM)) / 1e6);
+
+  // 6. Free models -> savedUsd = 0 (both exact and estimated, including promo-free tiers)
+  for (const m of ['glm-4-flash', 'hy4-flash-free', 'gpt-5:free', 'space-bunny']) {
+    const fExact = P.cacheSavings({ model: m, inputTokens: 10_000, cacheReadTokens: 90_000, outputTokens: 5_000 });
+    assert.equal(fExact.free, true, m);
+    assert.equal(fExact.savedUsd, 0, m);
+    assert.equal(fExact.actualUsd, 0, m);
+    assert.equal(fExact.noCacheUsd, 0, m);
+    close(fExact.hitRate, 0.9);
+
+    const fEst = P.cacheSavings({ model: m, tokens: 10_000_000 });
+    assert.equal(fEst.free, true, m);
+    assert.equal(fEst.basis, 'estimated', m);
+    assert.equal(fEst.savedUsd, 0, m);
+  }
+
+  // 7. Unpriced / unsafe / zero-token models -> savedUsd = 0
+  const unpriced = P.cacheSavings({ model: 'unknown-private-name', inputTokens: 1000, cacheReadTokens: 9000, outputTokens: 500 });
+  assert.equal(unpriced.matched, false);
+  assert.equal(unpriced.basis, 'unpriced');
+  assert.equal(unpriced.savedUsd, 0);
+  close(unpriced.hitRate, 0.9);
+
+  const zero = P.cacheSavings({ model: 'gpt-5.4', tokens: 0 });
+  assert.equal(zero.savedUsd, 0);
+  assert.equal(zero.hitRate, null);
+
+  const hostile = P.cacheSavings({ model: '/Users/alice/secret', tokens: -100, inputTokens: NaN, cacheReadTokens: Infinity });
+  assert.equal(hostile.model, null);
+  assert.equal(hostile.savedUsd, 0);
+  assert.equal(hostile.hitRate, null);
+});

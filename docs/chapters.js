@@ -160,7 +160,44 @@
     return 'Other';
   }
 
-  function safeModels(rawList, hideCost = false) {
+  function calcHitRate(cacheRead, input, cacheWrite) {
+    const P = globalThis.WrappedPricing;
+    if (typeof P?.cacheHitRate === 'function') return P.cacheHitRate(cacheRead, input, cacheWrite);
+    const cr = Math.max(0, num(cacheRead)), inp = Math.max(0, num(input)), cw = Math.max(0, num(cacheWrite));
+    const prompt = cr + inp + cw;
+    return prompt > 0 ? cr / prompt : null;
+  }
+
+  function calcCacheSavings(entry, empiricalMix) {
+    const P = globalThis.WrappedPricing;
+    if (typeof P?.cacheSavings === 'function') {
+      return P.cacheSavings(empiricalMix ? { ...entry, empiricalMix } : entry);
+    }
+    if (!P?.lookup) return { savedUsd: 0, noCacheUsd: 0, actualUsd: 0, hitRate: null, basis: 'unpriced' };
+    const rate = P.lookup(entry.model);
+    if (!rate.matched || rate.free) {
+      return { savedUsd: 0, noCacheUsd: 0, actualUsd: 0, hitRate: null, basis: rate.matched ? 'exact' : 'unpriced' };
+    }
+    const inT = Math.max(0, num(entry.inputTokens)), outT = Math.max(0, num(entry.outputTokens));
+    const crT = Math.max(0, num(entry.cacheReadTokens)), cwT = Math.max(0, num(entry.cacheWriteTokens));
+    const splitSum = inT + outT + crT + cwT;
+    if (splitSum > 0) {
+      const est = P.estimate(entry);
+      const noCacheUsd = ((inT + crT + cwT) * rate.inputPerM + outT * rate.outputPerM) / 1e6;
+      return { savedUsd: Math.max(0, noCacheUsd - est.actualUsd), noCacheUsd, actualUsd: est.actualUsd, hitRate: calcHitRate(crT, inT, cwT), basis: 'exact' };
+    }
+    const tot = Math.max(0, num(entry.tokens));
+    if (tot > 0) {
+      const mix = empiricalMix && num(empiricalMix.cacheRead) > 0 ? empiricalMix : P.blendRatio;
+      const crEst = tot * Math.max(0, num(mix?.cacheRead));
+      const savedUsd = (crEst * Math.max(0, rate.inputPerM - rate.cacheReadPerM)) / 1e6;
+      const est = P.estimate(entry);
+      return { savedUsd, noCacheUsd: est.actualUsd + savedUsd, actualUsd: est.actualUsd, hitRate: calcHitRate(mix?.cacheRead, mix?.input, mix?.cacheWrite), basis: 'estimated' };
+    }
+    return { savedUsd: 0, noCacheUsd: 0, actualUsd: 0, hitRate: null, basis: 'unpriced' };
+  }
+
+  function safeModels(rawList, hideCost = false, empiricalMix = null) {
     if (!Array.isArray(rawList)) return [];
     const P = globalThis.WrappedPricing;
     const rows = [];
@@ -202,8 +239,25 @@
         actualUsd = free ? 0 : Math.max(0, num(item.costUsd ?? item.usd));
         listUsd = Math.max(actualUsd, num(item.listUsd));
       }
+      const promptTokens = inT + crT + cwT;
+      const cacheHitRate = promptTokens > 0 ? calcHitRate(crT, inT, cwT) : null;
+      let cacheSavedUsd = 0;
+      if (!hideCost && !free && tok > 0 && !modelNames.has(rawName)) {
+        if (splitSum > 0 && tok > splitSum) {
+          const savSplit = calcCacheSavings({ model: rawName, tokens: splitSum, inputTokens: inT, outputTokens: outT, cacheReadTokens: crT, cacheWriteTokens: cwT });
+          const savRest = calcCacheSavings({ model: rawName, tokens: tok - splitSum }, empiricalMix);
+          cacheSavedUsd = Math.max(0, num(savSplit?.savedUsd)) + Math.max(0, num(savRest?.savedUsd));
+        } else {
+          const sav = calcCacheSavings({ model: rawName, tokens: tok, inputTokens: inT, outputTokens: outT, cacheReadTokens: crT, cacheWriteTokens: cwT }, splitSum > 0 ? null : empiricalMix);
+          cacheSavedUsd = Math.max(0, num(sav?.savedUsd));
+        }
+        if (!matched && cacheSavedUsd === 0 && num(item.cacheSavedUsd) > 0) {
+          cacheSavedUsd = Math.max(0, num(item.cacheSavedUsd));
+        }
+      }
       if (free || hideCost) {
         actualUsd = 0;
+        cacheSavedUsd = 0;
         if (hideCost) listUsd = 0;
       }
 
@@ -218,6 +272,8 @@
         outputTokens: outT,
         cacheReadTokens: crT,
         cacheWriteTokens: cwT,
+        cacheHitRate,
+        cacheSavedUsd,
         actualUsd,
         listUsd,
         free,
@@ -240,7 +296,7 @@
         ? original.models
         : (original.model ? [{ name: original.model, count: original.modelCount }] : []))
       : (Array.isArray(x.models) ? x.models : []);
-    const models = safeModels(rawSource, pricingHidden);
+    const models = safeModels(rawSource, pricingHidden, original?.empiricalMix || null);
 
     const topModels = [];
     const seenNames = new Set();
@@ -296,10 +352,17 @@
 
     const summedActualUsd = pricingHidden ? 0 : models.reduce((s, m) => s + m.actualUsd, 0);
     const summedListUsd = pricingHidden ? 0 : models.reduce((s, m) => s + m.listUsd, 0);
+    const summedSavedUsd = pricingHidden ? 0 : models.reduce((s, m) => s + m.cacheSavedUsd, 0);
     const totalCostUsd = pricingHidden ? 0 : (summedActualUsd > 0 ? summedActualUsd : Math.max(0, num(original?.totalCostUsd ?? x.totalCostUsd)));
     const totalListUsd = pricingHidden ? 0 : (summedListUsd > 0 ? summedListUsd : Math.max(totalCostUsd, num(original?.totalListUsd ?? x.totalListUsd)));
+    const totalCacheSavedUsd = pricingHidden ? 0 : (summedSavedUsd > 0 ? summedSavedUsd : Math.max(0, num(original?.totalCacheSavedUsd ?? x.totalCacheSavedUsd)));
     const displayUsd = totalCostUsd > 0 ? totalCostUsd : totalListUsd;
     const displayCny = displayUsd * fx;
+    const mixPromptTotal = tokenMix ? tokenMix.cacheRead + tokenMix.input + tokenMix.cacheWrite : 0;
+    const cacheHitRate = tokenMix && mixPromptTotal > 0
+      ? calcHitRate(tokenMix.cacheRead, tokenMix.input, tokenMix.cacheWrite)
+      : null;
+    const cacheHitExact = Boolean(tokenMix?.exact && cacheHitRate !== null);
     const exactCount = models.filter(m => m.tokens > 0 && !m.free && m.basis === 'exact').length;
     const estimatedCount = models.filter(m => m.tokens > 0 && !m.free && m.basis === 'estimated').length;
     const costBasisNote = totalCostUsd <= 0 && totalListUsd > 0
@@ -335,6 +398,7 @@
     return {
       words, radar, model, models, topModels, leadBySessions, modelTotalCount,
       modelSessions, tokenSessions, tokens, peakTokens, tokenMix,
+      cacheHitRate, cacheHitExact, totalCacheSavedUsd,
       totalCostUsd, totalListUsd, displayUsd, displayCny, costBasisNote, fx,
       pricingSource, pricingDate, pricingHidden, portfolio,
       createdSessions, totalChars, totalWords, avgLength,
@@ -421,6 +485,15 @@
   const ratio = (n,d) => {
     if (!(d > 0) || !(n > 0)) return '0%';
     return n/d<.0005 ? '不到 0.1%' : fmt(n/d*100)+'%';
+  };
+  const hitRateLabel = rate => {
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) return '—';
+    const p = rate * 100;
+    if (p <= 0) return '0%';
+    if (p < 0.1) return '<0.1%';
+    if (p >= 100) return '100%';
+    if (p >= 99.95) return '99.9%';
+    return p.toFixed(1) + '%';
   };
 
 
@@ -949,6 +1022,11 @@
           ? `${v.pricingSource} 估值 ${usdLabel(v.displayUsd)}（约 ${cnyLabel(v.displayCny)}） · 共 ${fmt(v.createdSessions)} 场会话。`
           : (v.archive ? '原档共 ' + fmt(v.createdSessions) + ' 场，含没有文字的会话。' : '同一场会话可能用到多个系列。');
         fitText(ctx,soloNote,72,1103,580,24,18,C.muted,450);
+        if (v.cacheHitRate !== null) {
+          const hitText = (v.cacheHitExact ? '缓存命中率 ' : '样本缓存命中率 ') + hitRateLabel(v.cacheHitRate) +
+            (!v.pricingHidden && v.totalCacheSavedUsd > 0 ? ' · 预计省下 ' + usdLabel(v.totalCacheSavedUsd) : '');
+          fitText(ctx, hitText, 72, 1152, 576, 22, 16, C.aqua, 600);
+        }
         return;
       }
 
@@ -957,33 +1035,40 @@
       const palette = [C.aqua, C.orchid, C.violet, C.ring[4] || C.pale, C.muted];
       const maxMetric = Math.max(1, ...top.map(m => useTokens ? m.tokens : m.count));
       const totalMetric = useTokens ? Math.max(1, v.tokens) : Math.max(1, v.modelSessions);
+      const hasCache = v.cacheHitRate !== null;
 
-      text(ctx, v.archive ? '原档全景 · 多模型协作' : '本机实测 · 多模型协作', 72, 254, 22, C.muted, 550);
-      fitText(ctx, lead.name, 70, 326, 352, 56, 26, C.aqua, 650);
+      text(ctx, v.archive ? '原档全景 · 多模型协作' : '本机实测 · 多模型协作', 72, hasCache ? 248 : 254, 22, C.muted, 550);
+      fitText(ctx, lead.name, 70, hasCache ? 316 : 326, 352, hasCache ? 54 : 56, 26, C.aqua, 650);
       fitText(
         ctx,
         useTokens && lead.tokens > 0
           ? `用量居首 · ${tokenLabel(lead.tokens)} Token`
           : `出场居首 · ${fmt(lead.count)} 场会话`,
-        72, 374, 356, 23, 17, C.ink, 520
+        72, hasCache ? 362 : 374, 356, hasCache ? 22 : 23, 17, C.ink, 520
       );
       fitText(
         ctx,
         v.leadBySessions && v.leadBySessions.name !== lead.name
           ? `场次最多 · ${v.leadBySessions.name}（${fmt(v.leadBySessions.count)} 场）`
           : `${fmt(v.modelSessions)} / ${fmt(v.createdSessions)} 场有模型记录`,
-        72, 412, 360, 20, 15, C.muted, 480
+        72, hasCache ? 396 : 412, 360, 20, 15, C.muted, 480
       );
       fitText(
         ctx,
         v.displayUsd > 0
           ? `${v.pricingSource} 估值 ${usdLabel(v.displayUsd)} · 约 ${cnyLabel(v.displayCny)}`
           : `共识别 ${fmt(v.modelTotalCount)} 款模型`,
-        72, 448, 362, 20, 15, v.displayUsd > 0 ? C.orchid : C.muted, 560
+        72, hasCache ? 430 : 448, 362, 20, 15, v.displayUsd > 0 ? C.orchid : C.muted, 560
       );
+      if (hasCache) {
+        const cacheLine = !v.pricingHidden && v.totalCacheSavedUsd > 0
+          ? `${v.cacheHitExact ? '缓存命中率' : '样本缓存命中率'} ${hitRateLabel(v.cacheHitRate)} · 预计省下 ${usdLabel(v.totalCacheSavedUsd)}`
+          : `${v.cacheHitExact ? '缓存命中率' : '样本缓存命中率'} ${hitRateLabel(v.cacheHitRate)} · ${fmt(v.modelTotalCount)} 款模型`;
+        fitText(ctx, cacheLine, 72, 472, 576, 22, 16, C.aqua, 620);
+      }
 
       // Compact multi-ring kinetic orbital vinyl disc on the right.
-      const cx = 548, cy = 342;
+      const cx = 548, cy = hasCache ? 330 : 342;
       circle(ctx, cx, cy, 98, C.bg, .92, 0, true);
       top.forEach((row, i) => {
         const radius = 92 - i * 9;
@@ -1010,10 +1095,10 @@
       fitText(ctx, fmt(v.modelTotalCount), cx, cy + 4, 72, 34, 20, C.ink, 650, 'center');
       text(ctx, '款模型', cx, cy + 27, 15, C.muted, 520, 'center');
 
-      rule(ctx, 72, 484, 648, C.line, .6);
+      rule(ctx, 72, hasCache ? 496 : 484, 648, C.line, .6);
 
       top.forEach((row, i) => {
-        const y = 532 + i * 96;
+        const y = hasCache ? 542 + i * 92 : 532 + i * 96;
         const color = palette[i % palette.length];
         const metric = useTokens ? row.tokens : row.count;
         text(ctx, String(i + 1).padStart(2, '0'), 72, y, 20, C.quiet, 600);
@@ -1025,40 +1110,47 @@
 
         const targetW = 570 * metric / maxMetric;
         const barW = Math.max(4, targetW * (.2 + .8 * ease((t - .08 * i) / .85)));
+        const barY = y + (hasCache ? 17 : 18);
         ctx.save();
         ctx.fillStyle = C.dim2;
-        ctx.fillRect(72, y + 18, 576, 10);
+        ctx.fillRect(72, barY, 576, 10);
         ctx.fillStyle = color;
-        ctx.fillRect(72, y + 18, barW, 10);
+        ctx.fillRect(72, barY, barW, 10);
         ctx.restore();
-        circle(ctx, Math.min(643, 72 + barW), y + 23, 5.2 + 1.3 * Math.sin(t * 6 - i), color, .95, 0, true);
+        circle(ctx, Math.min(643, 72 + barW), barY + 5, 5.2 + 1.3 * Math.sin(t * 6 - i), color, .95, 0, true);
 
         const shareStr = useTokens && v.tokens > 0
           ? '占总量 ' + ratio(row.tokens, v.tokens)
           : (v.modelSessions > 0 ? '占比 ' + ratio(row.count, v.modelSessions) : '');
-        const leftSub = [row.family && row.family !== 'Other' ? row.family : '', row.free ? '免费档' : '', shareStr].filter(Boolean).join(' · ');
-        if (leftSub) fitText(ctx, leftSub, 108, y + 50, 290, 18, 14, C.muted, 450);
+        const leftSub = [
+          row.family && row.family !== 'Other' ? row.family : '',
+          row.free ? '免费档' : '',
+          row.cacheHitRate !== null ? '缓存 ' + hitRateLabel(row.cacheHitRate) : '',
+          shareStr
+        ].filter(Boolean).join(' · ');
+        const subY = y + (hasCache ? 49 : 50);
+        if (leftSub) fitText(ctx, leftSub, 108, subY, 290, 18, 14, C.muted, 450);
 
         const rightSub = row.free
           ? (row.listUsd > 0 ? '免费 · 折算 ' + usdLabel(row.listUsd) : '免费档')
           : (row.actualUsd > 0 ? `${usdLabel(row.actualUsd)} · 约 ${cnyLabel(row.actualUsd * v.fx)}` : '');
-        if (rightSub) fitText(ctx, rightSub, 648, y + 50, 236, 18, 14, color, 540, 'right');
+        if (rightSub) fitText(ctx, rightSub, 648, subY, 236, 18, 14, color, 540, 'right');
       });
 
-      rule(ctx, 72, 1002, 648, C.line, .55);
+      rule(ctx, 72, hasCache ? 996 : 1002, 648, C.line, .55);
       fitText(
         ctx,
         v.modelTotalCount > top.length
           ? `除前 ${top.length} 外，还有其余 ${fmt(v.modelTotalCount - top.length)} 款模型参与协作。`
           : `${fmt(v.modelSessions)} 场有模型记录，覆盖 ${ratio(v.modelSessions, v.createdSessions)} 的全部会话。`,
-        72, 1046, 576, 25, 18, C.ink, 520
+        72, hasCache ? 1044 : 1046, 576, 25, 18, C.ink, 520
       );
       fitText(
         ctx,
         v.archive
           ? `原档共新建 ${fmt(v.createdSessions)} 场会话（含 ${fmt(v.sessions)} 场文字对话），${fmt(v.modelSessions)} 场记有模型。`
           : `共 ${fmt(v.createdSessions)} 场会话，同一场对话可能切换多个模型。`,
-        72, 1098, 576, 21, 15, C.muted, 450
+        72, hasCache ? 1096 : 1098, 576, 21, 15, C.muted, 450
       );
     }
 
@@ -1125,9 +1217,12 @@
           text(ctx, item.text, lx + dotR * 2 + dotGap, 628, legSize, C.ink, 520);
           lx += dotR * 2 + dotGap + segWidths[idx] + gap;
         });
+        const hitPrefix = v.cacheHitRate !== null
+          ? (mix.exact ? `实测缓存命中率 ${hitRateLabel(v.cacheHitRate)} · ` : `样本缓存命中率 ${hitRateLabel(v.cacheHitRate)} · `)
+          : '';
         const mixNote = mix.exact
-          ? `实测 Token 拆分统计（共 ${tokenLabel(mix.total)}）`
-          : `基于 ${mix.toolsCount ? mix.toolsCount + ' 款工具 ' : ''}${tokenLabel(mix.sampleTokens)} 实测样本比例`;
+          ? `${hitPrefix}实测 Token 拆分（共 ${tokenLabel(mix.total)}）`
+          : `${hitPrefix}基于 ${mix.toolsCount ? mix.toolsCount + ' 款工具 ' : ''}${tokenLabel(mix.sampleTokens)} 样本`;
         fitText(ctx, mixNote, 72, 660, 576, 18, 14, C.muted, 450);
       } else {
         const share = clamp(v.tokenSessions / Math.max(1, v.createdSessions), 0, 1);

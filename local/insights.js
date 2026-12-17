@@ -248,6 +248,7 @@
   };
   const safeInt = n => Number.isSafeInteger(n) && n > 0 ? n : 0;
   const roundUsd = n => typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n * 1e6) / 1e6 : 0;
+  const roundRate = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.round(Math.min(1, n) * 1e4) / 1e4 : null;
   const fallbackModelRe = /^[a-z0-9][a-z0-9._:/-]{0,63}$/i;
   function safeModel(raw) {
     if (typeof raw !== 'string') return null;
@@ -276,11 +277,17 @@
   }
   function priceModel(m) {
     const pricing = globalThis.WrappedPricing;
+    const splitTokens = Math.min(m.tokens, m.splitTokens);
+    const unsplitTokens = Math.max(0, m.tokens - splitTokens);
+    const splitSum = m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens;
+    const promptSplitTotal = m.inputTokens + m.cacheReadTokens + m.cacheWriteTokens;
+    const computedHitRate = splitTokens > 0 && promptSplitTotal > 0
+      ? roundRate(pricing?.cacheHitRate
+          ? pricing.cacheHitRate(m.cacheReadTokens, m.inputTokens, m.cacheWriteTokens)
+          : m.cacheReadTokens / promptSplitTotal)
+      : null;
     if (pricing?.estimate) {
-      const splitTokens = Math.min(m.tokens, m.splitTokens);
-      const unsplitTokens = Math.max(0, m.tokens - splitTokens);
-      const splitSum = m.inputTokens + m.outputTokens + m.cacheReadTokens + m.cacheWriteTokens;
-      let actualUsd = 0, listUsd = 0, rate = null, basis = 'unpriced';
+      let actualUsd = 0, listUsd = 0, savedUsd = 0, rate = null, basis = 'unpriced';
       if (m.tokens === 0) {
         rate = pricing.lookup(m.name);
         basis = rate.matched ? rate.basis : 'unpriced';
@@ -297,6 +304,16 @@
         listUsd = est.listUsd;
         rate = est;
         basis = est.basis;
+        if (pricing.cacheSavings) {
+          savedUsd = pricing.cacheSavings({
+            model: m.name,
+            tokens: m.tokens,
+            inputTokens: m.inputTokens,
+            outputTokens: m.outputTokens,
+            cacheReadTokens: m.cacheReadTokens,
+            cacheWriteTokens: m.cacheWriteTokens
+          }).savedUsd;
+        }
       } else if (splitTokens > 0 && splitSum > 0 && unsplitTokens > 0) {
         const estSplit = pricing.estimate({
           model: m.name,
@@ -311,12 +328,25 @@
         listUsd = estSplit.listUsd + estRest.listUsd;
         rate = estSplit;
         basis = estSplit.matched ? 'estimated' : 'unpriced';
+        if (pricing.cacheSavings) {
+          savedUsd = pricing.cacheSavings({
+            model: m.name,
+            tokens: splitTokens,
+            inputTokens: m.inputTokens,
+            outputTokens: m.outputTokens,
+            cacheReadTokens: m.cacheReadTokens,
+            cacheWriteTokens: m.cacheWriteTokens
+          }).savedUsd + pricing.cacheSavings({ model: m.name, tokens: unsplitTokens }).savedUsd;
+        }
       } else {
         const est = pricing.estimate({ model: m.name, tokens: m.tokens });
         actualUsd = est.actualUsd;
         listUsd = est.listUsd;
         rate = est;
         basis = est.basis;
+        if (pricing.cacheSavings) {
+          savedUsd = pricing.cacheSavings({ model: m.name, tokens: m.tokens }).savedUsd;
+        }
       }
       return {
         name: m.name,
@@ -327,6 +357,8 @@
         outputTokens: m.outputTokens,
         cacheReadTokens: m.cacheReadTokens,
         cacheWriteTokens: m.cacheWriteTokens,
+        cacheHitRate: computedHitRate,
+        cacheSavedUsd: roundUsd(savedUsd),
         costUsd: roundUsd(actualUsd),
         listUsd: roundUsd(listUsd),
         free: Boolean(rate.free),
@@ -346,6 +378,8 @@
       outputTokens: m.outputTokens,
       cacheReadTokens: m.cacheReadTokens,
       cacheWriteTokens: m.cacheWriteTokens,
+      cacheHitRate: computedHitRate,
+      cacheSavedUsd: 0,
       costUsd: 0,
       listUsd: 0,
       free,
@@ -574,10 +608,11 @@
         costUsd: 0, listUsd: 0
       });
     }
-    let totalCostRaw = 0, totalListRaw = 0;
+    let totalCostRaw = 0, totalListRaw = 0, totalCacheSavedRaw = 0;
     for (const m of modelList) {
       totalCostRaw += m.costUsd;
       totalListRaw += m.listUsd;
+      totalCacheSavedRaw += m.cacheSavedUsd || 0;
       let f = familyAgg.get(m.family);
       if (!f) {
         f = {
@@ -808,6 +843,13 @@
       publicProjects: Boolean(includeProjects)
     };
 
+    const tbPromptTotal = totalCacheRead + totalInput + totalCacheWrite;
+    const tbCacheHitRate = tbPromptTotal > 0
+      ? roundRate(globalThis.WrappedPricing?.cacheHitRate
+          ? globalThis.WrappedPricing.cacheHitRate(totalCacheRead, totalInput, totalCacheWrite)
+          : totalCacheRead / tbPromptTotal)
+      : null;
+
     const result = {
       wordCloud:wordCloudList, radar:domains.map(([name],i)=>({name,count:axes[i]})),
       intents:rank(intents,task), topics:rank(topics,subject), phrases:topPhrases,
@@ -819,8 +861,8 @@
       peakDay:r.daily.indexOf(Math.max(...r.daily)), projects:projects.size, agents:agents.size,
       toolTasks:[...byTool].map(([tool,counts])=>({tool,task:rank(intents,counts,3)[0]?.name || null})),
       models:modelList, modelFamilies, modelSessions, tokenSessions, tokens, peakTokens,
-      tokenBreakdown:{ input:totalInput, output:totalOutput, cacheRead:totalCacheRead, cacheWrite:totalCacheWrite, total:tokens },
-      totalCostUsd:roundUsd(totalCostRaw), totalListUsd:roundUsd(totalListRaw),
+      tokenBreakdown:{ input:totalInput, output:totalOutput, cacheRead:totalCacheRead, cacheWrite:totalCacheWrite, total:tokens, cacheHitRate:tbCacheHitRate },
+      totalCostUsd:roundUsd(totalCostRaw), totalListUsd:roundUsd(totalListRaw), totalCacheSavedUsd:roundUsd(totalCacheSavedRaw),
       pricingSource:globalThis.WrappedPricing?.source || 'LiteLLM',
       portfolio,
       wordTraces,

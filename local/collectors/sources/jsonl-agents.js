@@ -116,26 +116,81 @@ function createTokenAccumulator() {
     model: null,
     modelProvider: null,
     inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
     outputTokens: 0,
     totalTokens: 0,
-    hasTokens: false
+    splitTokens: 0,
+    hasTokens: false,
+    hasSplit: false,
+    byMessageId: new Map()
   };
 }
 
-function addUsageToAcc(acc, model, provider, usage) {
-  if (typeof model === 'string' && model.trim() && model.trim() !== '<synthetic>') {
-    acc.model = model.trim();
+function addUsageToAcc(acc, model, provider, usage, dedupKey = null, opts = {}) {
+  if (typeof model === 'string') {
+    const clean = model.trim();
+    if (clean && clean !== '<synthetic>' && clean !== 'agent-loop') {
+      acc.model = clean;
+    }
   }
   if (typeof provider === 'string' && provider.trim()) {
     acc.modelProvider = provider.trim();
   }
-  const tok = extractUsageTokens(usage);
-  if (tok.totalTokens !== null && tok.totalTokens > 0) {
-    acc.hasTokens = true;
-    acc.totalTokens += tok.totalTokens;
-    if (tok.inputTokens !== null) acc.inputTokens += tok.inputTokens;
-    if (tok.outputTokens !== null) acc.outputTokens += tok.outputTokens;
+  const tok = extractUsageTokens(usage, opts);
+  if (tok.totalTokens === null || tok.totalTokens <= 0) return;
+
+  if (dedupKey) {
+    const prev = acc.byMessageId.get(dedupKey);
+    if (prev) {
+      const shouldReplace =
+        tok.totalTokens > prev.totalTokens ||
+        (tok.totalTokens === prev.totalTokens && tok.hasSplit && !prev.hasSplit);
+      if (!shouldReplace) return;
+      acc.totalTokens = Math.max(0, acc.totalTokens - prev.totalTokens);
+      if (prev.hasSplit) {
+        acc.splitTokens = Math.max(0, acc.splitTokens - prev.totalTokens);
+        acc.inputTokens = Math.max(0, acc.inputTokens - (prev.inputTokens || 0));
+        acc.cacheReadTokens = Math.max(0, acc.cacheReadTokens - (prev.cacheReadTokens || 0));
+        acc.cacheWriteTokens = Math.max(0, acc.cacheWriteTokens - (prev.cacheWriteTokens || 0));
+        acc.outputTokens = Math.max(0, acc.outputTokens - (prev.outputTokens || 0));
+      }
+    }
+    acc.byMessageId.set(dedupKey, tok);
   }
+
+  acc.hasTokens = true;
+  acc.totalTokens += tok.totalTokens;
+  if (tok.hasSplit) {
+    acc.hasSplit = true;
+    acc.splitTokens += tok.totalTokens;
+    acc.inputTokens += tok.inputTokens || 0;
+    acc.cacheReadTokens += tok.cacheReadTokens || 0;
+    acc.cacheWriteTokens += tok.cacheWriteTokens || 0;
+    acc.outputTokens += tok.outputTokens || 0;
+  }
+}
+
+function accToMetricFields(acc) {
+  if (!acc.hasTokens || acc.totalTokens <= 0) {
+    return {
+      totalTokens: null,
+      inputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      outputTokens: null,
+      hasSplit: false
+    };
+  }
+  const fullSplit = Boolean(acc.hasSplit && acc.splitTokens > 0 && acc.splitTokens === acc.totalTokens);
+  return {
+    totalTokens: acc.totalTokens,
+    inputTokens: fullSplit ? acc.inputTokens : null,
+    cacheReadTokens: fullSplit ? acc.cacheReadTokens : null,
+    cacheWriteTokens: fullSplit ? acc.cacheWriteTokens : null,
+    outputTokens: fullSplit ? acc.outputTokens : null,
+    hasSplit: fullSplit
+  };
 }
 
 function pushClassified(bucket, spec, {
@@ -250,7 +305,8 @@ async function collectClaudeOrBuddy(spec, homeDir) {
           const lineModel = r.message?.model || r.model || r.providerData?.model || null;
           const lineUsage = r.message?.usage || r.usage || r.providerData?.usage || null;
           if (lineModel || lineUsage) {
-            addUsageToAcc(usageAcc, lineModel, null, lineUsage);
+            const dedupKey = r.message?.id || r.id || null;
+            addUsageToAcc(usageAcc, lineModel, null, lineUsage, dedupKey);
           }
 
           const isClaudeUser = spec.runtime === 'claude' && r.type === 'user';
@@ -319,9 +375,7 @@ async function collectClaudeOrBuddy(spec, homeDir) {
         homeDir,
         model: usageAcc.model,
         modelProvider: usageAcc.modelProvider,
-        totalTokens: usageAcc.hasTokens ? usageAcc.totalTokens : null,
-        inputTokens: usageAcc.hasTokens ? usageAcc.inputTokens : null,
-        outputTokens: usageAcc.hasTokens ? usageAcc.outputTokens : null,
+        ...accToMetricFields(usageAcc),
         humanInputs: sessHuman,
         delegatedInputs: sessDelegated,
         lastTimestamp: sessLastTs
@@ -360,7 +414,11 @@ async function processKimiWire({ bucket, spec, wireFile, sid, title, cwd, homeDi
           return;
         }
         if (r.type === 'usage.record') {
-          addUsageToAcc(usageAcc, r.model, null, r.usage);
+          const u = r.usage && typeof r.usage === 'object' ? r.usage : null;
+          const dedupKey = r.id || r.requestId || (u && r.time != null
+            ? `kimi:${r.time}:${u.inputOther ?? u.input_tokens ?? 0}:${u.output ?? u.output_tokens ?? 0}:${u.inputCacheRead ?? u.cache_read_input_tokens ?? 0}:${u.inputCacheCreation ?? u.cache_creation_input_tokens ?? 0}`
+            : null);
+          addUsageToAcc(usageAcc, r.model, null, u, dedupKey);
           return;
         }
         if (r.type !== 'agent.message.appended') return;
@@ -406,9 +464,7 @@ async function processKimiWire({ bucket, spec, wireFile, sid, title, cwd, homeDi
       homeDir,
       model: usageAcc.model,
       modelProvider: usageAcc.modelProvider,
-      totalTokens: usageAcc.hasTokens ? usageAcc.totalTokens : null,
-      inputTokens: usageAcc.hasTokens ? usageAcc.inputTokens : null,
-      outputTokens: usageAcc.hasTokens ? usageAcc.outputTokens : null,
+      ...accToMetricFields(usageAcc),
       humanInputs: sessHuman,
       delegatedInputs: sessDelegated,
       lastTimestamp: sessLastTs
@@ -547,7 +603,7 @@ async function collectGemini(spec, homeDir) {
         const m = msgs[i];
         if (!m) continue;
         if (m.model || m.tokens || m.usage) {
-          addUsageToAcc(usageAcc, m.model, null, m.tokens || m.usage);
+          addUsageToAcc(usageAcc, m.model, null, m.tokens || m.usage, m.id || null);
         }
         if (m.type !== 'user') continue;
         const rec = pushClassified(bucket, spec, {
@@ -578,9 +634,7 @@ async function collectGemini(spec, homeDir) {
           homeDir,
           model: usageAcc.model,
           modelProvider: usageAcc.modelProvider,
-          totalTokens: usageAcc.hasTokens ? usageAcc.totalTokens : null,
-          inputTokens: usageAcc.hasTokens ? usageAcc.inputTokens : null,
-          outputTokens: usageAcc.hasTokens ? usageAcc.outputTokens : null,
+          ...accToMetricFields(usageAcc),
           humanInputs: sessHuman,
           delegatedInputs: sessDelegated,
           lastTimestamp: sessLastTs
@@ -608,7 +662,7 @@ async function collectGemini(spec, homeDir) {
               fallbackTs = normalizeTimestamp(r.$set.lastUpdated) || fallbackTs;
             }
             if (r.model || r.tokens || r.usage) {
-              addUsageToAcc(usageAcc, r.model, null, r.tokens || r.usage);
+              addUsageToAcc(usageAcc, r.model, null, r.tokens || r.usage, r.id || null);
             }
             if (r.type === 'user') {
               pending.push({
@@ -657,9 +711,7 @@ async function collectGemini(spec, homeDir) {
           homeDir,
           model: usageAcc.model,
           modelProvider: usageAcc.modelProvider,
-          totalTokens: usageAcc.hasTokens ? usageAcc.totalTokens : null,
-          inputTokens: usageAcc.hasTokens ? usageAcc.inputTokens : null,
-          outputTokens: usageAcc.hasTokens ? usageAcc.outputTokens : null,
+          ...accToMetricFields(usageAcc),
           humanInputs: sessHuman,
           delegatedInputs: sessDelegated,
           lastTimestamp: sessLastTs
@@ -718,7 +770,7 @@ async function collectPi(spec, homeDir) {
         }
         if (r.type === 'message') {
           if (r.message?.role === 'assistant') {
-            addUsageToAcc(usageAcc, r.message.model, r.message.provider, r.message.usage);
+            addUsageToAcc(usageAcc, r.message.model, r.message.provider, r.message.usage, r.id || null);
           } else if (r.message?.role === 'user') {
             items.push({ r, idx });
           }
@@ -779,9 +831,7 @@ async function collectPi(spec, homeDir) {
         homeDir,
         model: usageAcc.model,
         modelProvider: usageAcc.modelProvider,
-        totalTokens: usageAcc.hasTokens ? usageAcc.totalTokens : null,
-        inputTokens: usageAcc.hasTokens ? usageAcc.inputTokens : null,
-        outputTokens: usageAcc.hasTokens ? usageAcc.outputTokens : null,
+        ...accToMetricFields(usageAcc),
         humanInputs: sessHuman,
         delegatedInputs: sessDelegated,
         lastTimestamp: sessLastTs
@@ -841,7 +891,7 @@ async function collectGrok(spec, homeDir) {
         (line) => line.includes('"user"') || line.includes('"model') || line.includes('"usage"'),
         (r, idx) => {
           if (r.model_id || r.model || r.usage) {
-            addUsageToAcc(usageAcc, r.model_id || r.model, null, r.usage);
+            addUsageToAcc(usageAcc, r.model_id || r.model, null, r.usage, r.id || r.uuid || null);
           }
           if (r.type !== 'user') return;
           const rawText = extractContentText(r.content);
@@ -884,9 +934,7 @@ async function collectGrok(spec, homeDir) {
         homeDir,
         model: usageAcc.model,
         modelProvider: usageAcc.modelProvider,
-        totalTokens: usageAcc.hasTokens ? usageAcc.totalTokens : null,
-        inputTokens: usageAcc.hasTokens ? usageAcc.inputTokens : null,
-        outputTokens: usageAcc.hasTokens ? usageAcc.outputTokens : null,
+        ...accToMetricFields(usageAcc),
         humanInputs: sessHuman,
         delegatedInputs: sessDelegated,
         lastTimestamp: sessLastTs

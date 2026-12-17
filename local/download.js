@@ -6,10 +6,12 @@
   const LOCAL_PROJECTS_KEY = Symbol.for('WrappedStats.localProjects');
   const MODEL_PRICE_FIELDS = [
     'costUsd', 'listUsd', 'actualUsd', 'usd', 'costCny', 'listCny', 'actualCny',
+    'cacheSavedUsd', 'cacheSavedCny',
     'unitInPerM', 'unitOutPerM', 'unitCachePerM', 'unitCacheWritePerM'
   ];
   const CONTAINER_PRICE_FIELDS = [
-    'totalCostUsd', 'totalListUsd', 'totalCostCny', 'totalListCny'
+    'totalCostUsd', 'totalListUsd', 'totalCostCny', 'totalListCny',
+    'totalCacheSavedUsd', 'totalCacheSavedCny'
   ];
 
   function deepClone(value) {
