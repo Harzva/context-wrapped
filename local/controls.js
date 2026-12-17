@@ -3,9 +3,44 @@
   const get = id => document.getElementById(id);
   const fmt = value => value.toLocaleString('zh-CN');
   const put = (id, text) => { const node = get(id); if (node) node.textContent = text; };
+  const STATS_LOCAL_PROJECTS_KEY = Symbol.for('WrappedStats.localProjects');
+  const INSIGHTS_LOCAL_PROJECTS_KEY = Symbol.for('WrappedInsights.localProjects');
   const suggested = new WeakMap();
   const previewOwners = new WeakMap();
   let active;
+
+  function hasLocalProjectData(report) {
+    if (!report || typeof report !== 'object') return false;
+    const local = report[STATS_LOCAL_PROJECTS_KEY] || report.insights?.[INSIGHTS_LOCAL_PROJECTS_KEY];
+    if (!local || typeof local !== 'object') return false;
+    if (Array.isArray(local.portfolioProjects) && local.portfolioProjects.length > 0) return true;
+    if (local.wordTraceProjects && typeof local.wordTraceProjects === 'object' && Object.keys(local.wordTraceProjects).length > 0) return true;
+    return false;
+  }
+
+  function defaultSharePrefs(report, isDemo) {
+    const prev = report?.sharePrefs && typeof report.sharePrefs === 'object' ? report.sharePrefs : null;
+    const portfolios = [report?.insights?.portfolio, report?.portfolio, report?.archive?.portfolio].filter(
+      pf => pf && typeof pf === 'object'
+    );
+    const projectsRedacted = portfolios.some(pf => pf.projectsRedacted === true);
+    const hasPublicProjects = Boolean(
+      isDemo ||
+      portfolios.some(pf => pf.publicProjects === true || (Array.isArray(pf.projects) && pf.projects.length > 0)) ||
+      hasLocalProjectData(report)
+    );
+    const tracesStripped = Boolean(
+      report?.insights &&
+      !report.wordTraces &&
+      !report.insights.wordTraces &&
+      !report.archive?.wordTraces
+    );
+    return {
+      projects: prev && 'projects' in prev ? Boolean(prev.projects) : (!projectsRedacted && hasPublicProjects),
+      pricing: prev && 'pricing' in prev ? Boolean(prev.pricing) : !report?.pricingHidden,
+      traces: prev && 'traces' in prev ? Boolean(prev.traces) : !tracesStripped
+    };
+  }
 
   function syncShareCheckboxes(prefs) {
     const pEl = get('share-projects');
@@ -56,12 +91,7 @@
   globalThis.localControls = (report, isDemo, years) => {
     active = report;
     const year = report.year;
-    const prev = report.sharePrefs && typeof report.sharePrefs === 'object' ? report.sharePrefs : null;
-    const prefs = {
-      projects: prev && 'projects' in prev ? Boolean(prev.projects) : Boolean(isDemo),
-      pricing: prev && 'pricing' in prev ? Boolean(prev.pricing) : !report.pricingHidden,
-      traces: prev && 'traces' in prev ? Boolean(prev.traces) : true
-    };
+    const prefs = defaultSharePrefs(report, isDemo);
     report.sharePrefs = prefs;
     syncShareCheckboxes(prefs);
 
@@ -81,7 +111,12 @@
       const available = Array.isArray(years) ? years.map(Number).filter(n => Number.isInteger(n) && n >= 2000 && n < 2100) : [];
       if (!available.includes(year)) available.push(year);
       available.sort((a, b) => b - a);
-      select.innerHTML = available.map(y => `<option value="${y}">${y} 年</option>`).join('');
+      select.replaceChildren(...available.map(y => {
+        const option = document.createElement('option');
+        option.value = String(y);
+        option.textContent = `${y} 年`;
+        return option;
+      }));
       select.value = String(year);
       select.disabled = available.length < 2;
       select.closest('label').hidden = select.disabled;

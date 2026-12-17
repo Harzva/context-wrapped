@@ -1,8 +1,8 @@
 # Context Wrapped · 你和 AI 的一年
 
-今年你最常让 AI 做什么？那几场聊了很久的对话，占了多少输入？把你选的记录交给本机工具，读一份可以离线打开的年报，再做一支配乐短片。
+今年你最常让 AI 做什么？那几场聊了很久的对话，占了多少输入？用零依赖本机命令自动汇总 15+ 种本地 AI 智能体会话，生成可以离线打开的互动年报、只读分享页与配乐竖屏短片。
 
-**[下载离线工具](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html)**　·　[交给自己的智能体](SKILL.md)　·　[看真实示例](https://harzva.online/context-wrapped/#report)　·　[Harzva 的个人分享](https://harzva.online/context-wrapped/share/harzva/)
+**[看在线示例（主站）](https://harzva.online/context-wrapped/)**　·　**[镜像站](https://watchpaw.store/context-wrapped/)**　·　[Harzva 的个人分享](https://harzva.online/context-wrapped/share/harzva/)　·　[交给自己的智能体](SKILL.md)　·　[下载离线工具](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html)
 
 [![Context Wrapped 的动态年轮与 Harzva 的真实年报](images/preview.png)](https://harzva.online/context-wrapped/)
 
@@ -18,116 +18,149 @@
 
 | 你想做的事 | 入口 | 数据去向 |
 | --- | --- | --- |
-| 把记录变成图表、年报或视频 | 下载离线 HTML，或用这个仓库的命令行 | 本机文件，无需访问产品网站 |
-| 让智能体给出个人解读 | 将 [SKILL.md](SKILL.md) 交给你自己的智能体 | 由你选择模型，只给它所需的汇总数据 |
-| 发给朋友看 | 导出只读 HTML，自己发送文件或托管到静态站点 | 只分享你选的年报 |
-| 看作者公开的成品 | [harzva.online](https://harzva.online/context-wrapped/) | 网站仅提供静态阅读和使用指引，没有导入、智能体分析、上传或视频托管服务 |
+| 自动扫描 15+ 种本机智能体生成年报与视频 | `npx @harzva/context-wrapped`（零依赖）或源码 CLI | 纯本机运行，原始记录不离开设备 |
+| 拖拽文件离线生成 | 下载独立 [context-wrapped.html](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html) | 浏览器本机解析，可完全断网 |
+| 让智能体给出个人解读 | 将 [SKILL.md](SKILL.md) 交给你自己的智能体 | 由你选择模型，只向它提供汇总 JSON |
+| 看公开成品 | [harzva.online](https://harzva.online/context-wrapped/) / [watchpaw.store](https://watchpaw.store/context-wrapped/) | 仅静态只读报告，无上传接口、无数据库、无视频托管 |
 
 ## 本机使用
 
-**直接使用浏览器**　下载 [context-wrapped.html](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html)，用新版桌面 Chrome 打开。可以先断网。点「生成我的年报」选择文件或目录，也可拖放。新导入成功后替换本次结果。切换到想看的年份，在年度概览下选择操作。
+### 1. 零依赖命令行（推荐，v2.2.0）
 
-- **保存年报 HTML** 是只读单文件，包含当年的图表、配乐和已确认的文字。接收者无需安装程序。导出前可在「分享页公开项」自由开关「公开工程名称与产出明细」（个人导入默认关闭）、「公开模型与 LiteLLM 估值」与「公开词条穿透追踪」，预览即导出结果。**导出统计 JSON** 只保留汇总，不含候选原句、昵称、解读或未显式开启的工程明细。
-- **一键导出视频** 生成 9∶16 竖屏短片。作者完整版有 13 幕，约 55 秒。勾选「精简版」可得到 6 幕、约 26 秒的短片，也包含词云。个人数据缺少相应记录时会自动跳过有关章节。默认带原创电子配乐《Afterglow》，可取消「配背景音乐」。支持时自动下载 MP4，也可预览后手动保存。系统支持文件分享时会显示「分享视频」。没有自动发布。
-- **预览海报** 可保存 PNG。年轮外圈一天一条刻度，长度对应输入量。内圈随时间起伏。页面默认自动开启原创配乐《Afterglow》（受浏览器自动播放策略限制时，首次点击或按键后自动开始），动画和音乐可以分别控制，随时可关闭，也可通过 `?music=0` 默认静音。开启系统减少动态效果时，年轮默认暂停。
+需要 **Node.js 22 或更新版本**（使用内置 `node:sqlite`，零第三方 npm 依赖）。导出视频另需本机已安装支持 H.264 与 AAC 的 Chrome、Chromium 或 Microsoft Edge。
 
-**使用自己的智能体**　把这段话交给能在本机运行命令的助手。
+```sh
+# 第 0 步：先探测本机已安装的 15+ 智能体会话来源（不读取聊天正文）
+npx --yes @harzva/context-wrapped --list-sources
 
-> 请按 https://github.com/Harzva/context-wrapped 的 SKILL.md 在本机生成我的 AI 协作年报。先确认年份和允许读取的目录。原始记录只交给本机统计程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON 和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。
+# 第 1 步：自动扫描全部已发现来源，生成汇总 JSON、互动年报、只读分享页与竖屏 MP4
+mkdir -p reports
+npx --yes @harzva/context-wrapped --scan-local --year 2026 --theme aurora \
+  --stats reports/summary.json --out reports/year.html \
+  --share reports/read-only.html --video reports/year.mp4
+```
 
-**直接运行命令**　需要 Node.js 22 或更新版本，无需安装 npm 依赖。制作视频另需本机已安装支持 H.264 和 AAC 编码的 Chrome 或兼容浏览器。下例以自己允许读取的 Codex 目录为例，按需替换。
+也可以按需追加手动导出的路径（如 ChatGPT `conversations.json`），或用 `--sources` 只统计指定智能体：
+
+```sh
+npx --yes @harzva/context-wrapped --scan-local --sources codex,claude,kimi \
+  --year 2026 --out reports/year.html "./chatgpt-export/conversations.json"
+```
+
+**源码回退（可离线运行）**：如已有仓库或需纯离线环境，克隆后无需 `npm install` 直接运行：
 
 ```sh
 git clone https://github.com/Harzva/context-wrapped.git
 cd context-wrapped
-mkdir -p reports
-node bin/wrapped.mjs --year 2026 --out reports/year.html \
-  --stats reports/summary.json --video reports/year.mp4 "$HOME/.codex/sessions"
+node bin/wrapped.mjs --scan-local --year 2026 --out reports/year.html
 ```
 
-文件和目录可以追加多个。默认选择最近有记录的年份。输出项可以单独使用。目标目录须已存在，已有文件不会被覆盖。只需要年报时可以省略 `--video`。只想看看效果时，用已公开的真实数据试跑。
+只想用公开示例试跑效果：
 
 ```sh
-node bin/wrapped.mjs --example --theme dusk --out reports/example.html --video reports/example.mp4
-node bin/wrapped.mjs --example --theme paper --short --video reports/short.mp4
+npx --yes @harzva/context-wrapped --example --theme dusk --out reports/example.html --video reports/example.mp4
+npx --yes @harzva/context-wrapped --example --theme paper --short --video reports/short.mp4
 ```
 
-### 从汇总写出个人解读
+### 2. 交给自己的智能体
 
-先运行 `--stats`，让自己的智能体按 [SKILL.md](SKILL.md) 读取汇总。将有数据支撑的解读写成 `notes.json`，格式为 1 至 5 段纯文字组成的 JSON 数组，每段最多 240 字。确认后再次使用相同的输入范围，可以加上公开昵称和解读。
+把下面这段话直接发给能在本机运行命令的智能体（完整步骤见 [SKILL.md](SKILL.md)）：
+
+> 请按 https://github.com/Harzva/context-wrapped 的 SKILL.md 在本机生成我的 AI 协作年报。优先用零依赖命令 npx @harzva/context-wrapped：先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。
+
+先运行 `--stats` 输出汇总 JSON，让智能体只读汇总写 1 至 5 段纯文字解读到 `notes.json`（JSON 字符串数组，每段最多 240 字，避免 `/`、链接、路径、凭据与标记），再带 `--notes` 渲染成品：
 
 ```sh
-node bin/wrapped.mjs --year 2026 --stats reports/facts.json "$HOME/.codex/sessions"
-# 自己或智能体写好 reports/notes.json 后
-node bin/wrapped.mjs --year 2026 --name 小林 --notes reports/notes.json \
-  --out reports/my-year.html --share reports/read-only.html \
-  --video reports/my-year.mp4 "$HOME/.codex/sessions"
+npx --yes @harzva/context-wrapped --scan-local --year 2026 --stats reports/summary.json
+# 智能体根据 summary.json 写好 reports/notes.json 后
+npx --yes @harzva/context-wrapped --scan-local --year 2026 --name 小林 \
+  --notes reports/notes.json --out reports/my-year.html \
+  --share reports/read-only.html --video reports/my-year.mp4
 ```
 
-| 参数 | 结果 |
+### 3. 直接使用离线浏览器版
+
+下载 [context-wrapped.html](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html) 用桌面 Chrome 打开（可先断网），点击「生成我的年报」或拖放日志目录即可生成。
+
+- **保存年报 HTML**：生成自包含只读单文件，接收者无需安装程序。工具默认仅自动脱敏密钥与凭据，保留脱敏后的工程短名与 LiteLLM 估值以便完整查看词条穿透与工程版图；导出前可在页面内「分享页公开项」随时取消勾选「公开工程名称与产出明细」、「公开模型与 LiteLLM 估值」或「公开词条穿透追踪」，预览即导出结果。
+- **一键导出视频**：生成 9∶16 竖屏短片（完整版最多 13 幕约 55 秒，勾选「精简版」最多 6 幕约 26 秒），默认附带原创电子配乐《Afterglow》，可取消「配背景音乐」。
+- **预览海报与音频**：支持保存 PNG 海报；年轮与音乐均可独立开关，可通过 `?music=0` 默认静音；开启系统减少动态效果时年轮默认暂停。
+
+### CLI 参数一览
+
+| 参数 | 说明 |
 | --- | --- |
-| `--out year.html` | 可离线打开、重新导入和导出视频的本机版，含所选年报 |
-| `--stats summary.json` | 单年统计，供自己核查或分析 |
-| `--name 昵称`、`--notes notes.json` | 选填。署名和解读显示在年报里。视频自动选取适合竖屏的统计片段 |
-| `--share read-only.html` | 自包含只读分享页，不含导入逻辑、其他年份或视频。不会自行联网发布 |
-| `--include-projects` | 选填（默认关闭）。显式开启时将脱敏后的工程目录短名写入工程版图与词条穿透，绝不写入完整本机路径 |
-| `--hide-cost` | 选填（默认关闭）。在 `--share` 只读分享页中隐藏模型 LiteLLM 美元/人民币估值列 |
-| `--video year.mp4`、`--silent` | 导出本机 MP4，加 `--silent` 制作无声版 |
-| `--theme dusk` | 选择皮肤。默认极光年轮 `aurora`，另有暮色云海 `dusk`、瑞士撞色 `swiss`、东方青绿 `celadon`、纸艺 Bento `paper`。网页、海报与视频共用选择 |
-| `--short` | 精简版，最多六幕。年报正文和汇总数据完整保留 |
-| `--offline --out tool.html` | 从源码打包独立工具。只含作者的公开示例，不读本机对话 |
-| `--example` | 用 Harzva 选择公开的汇总生成成品，不能和个人来源混用 |
+| `--list-sources` | 探测并列出本机 15+ 智能体会话来源（状态与脱敏 `~/` 路径），不读取正文；可搭配 `--json` 输出结构化 JSON |
+| `--scan-local` | 自动扫描本机已发现的全部智能体会话，可与位置参数（如 ChatGPT `conversations.json`）组合使用 |
+| `--sources <csv>` | 搭配 `--scan-local` 或 `--list-sources` 按逗号过滤来源（支持 13 类 runtime ID、具体 source ID 及常见别名） |
+| `--home <dir>` | 覆盖本机探测的家目录根路径（搭配 `--scan-local` / `--list-sources`） |
+| `--year <YYYY>` | 指定统计年份；省略时默认取最近有记录的一年 |
+| `--out <file.html>` | 输出可离线打开、调节公开项与导出视频的本机互动年报 |
+| `--stats <file.json>` | 输出单年汇总统计 JSON，供人工核对或交给智能体分析 |
+| `--share <file.html>` | 输出自包含只读分享页，不含导入器、其他年份或视频，不会自动联网发布 |
+| `--name <昵称>`、`--notes <file.json>` | 选填。公开署名与 1–5 段纯文字解读 |
+| `--hide-projects` | 选填。显式隐藏具体工程名（默认已包含脱敏后的工程短名；`--include-projects` 作为向后兼容空操作保留，与本项互斥） |
+| `--hide-cost` | 选填。隐藏模型 LiteLLM 美元/人民币参考估值列 |
+| `--video <file.mp4>`、`--silent` | 用本机浏览器导出竖屏 MP4；追加 `--silent` 制作无声版 |
+| `--theme <id>` | 选择皮肤：`aurora`（极光年轮，默认）、`dusk`（暮色云海）、`swiss`（瑞士撞色）、`celadon`（东方青绿）、`paper`（纸艺 Bento） |
+| `--short` | 精简短片模式（最多 6 幕），年报正文与统计数据完整保留 |
+| `--offline --out <tool.html>` | 从源码打包独立离线 HTML 工具（仅含公开示例，不读取个人对话） |
+| `--example` | 用 Harzva 公开的汇总数据试跑，不能与个人来源混用 |
 
-默认优先导出 1080 × 1920、30 帧的 MP4，设备受限时可能降至 720 × 1280。浏览器的备用录制模式需保持页面在前台，少数环境仅能保存 WebM。命令行只写 MP4。可用 `CHROME_PATH` 指定已有浏览器的可执行文件。命令行会创建临时浏览器配置，阻止页面联网，结束后移除临时目录。若无法编码，已输出的报告仍保留，可换用兼容浏览器单独重试视频。
+**实机提示**：命令行导出 `--video` 优先生成 `1080 × 1920`、30fps 的 H.264 + AAC MP4，且会创建隔离的临时浏览器配置并禁止联网。若系统盘剩余空间紧张，可提前设置 `TMPDIR` 指向空间充足的外置磁盘目录；若浏览器未安装在默认路径，可通过 `CHROME_PATH` 指定可执行文件。目标目录须已存在，已有文件不会被覆盖。
 
-## 输入来源
+## 输入来源（15+ 本机智能体 + 手动导入）
 
-| 工具 | 选择这些文件 |
-| --- | --- |
-| Codex | `~/.codex/sessions` 或 `~/.codex/archived_sessions` 内的 rollout JSONL |
-| Claude Code | `~/.claude/projects` 内的会话 JSONL |
-| Kimi Code | `~/.kimi-code/sessions` 下的 `agents/main/wire.jsonl` |
-| ChatGPT | 解压导出包后选择 `conversations.json` 或其数字分片 |
-| ContextStudio 个人档案 | `data/shards/month-YYYY-MM.js`，仅解析其中的 JSON 数组 |
-| 通用记录 | 每行一个 JSON 对象，包含 `timestamp`、`sessionId`、`role` 为 `user` 和文本 `content` |
+`--scan-local` 自动发现以下本机来源（`--sources` 括号内为规范 runtime ID 与别名）：
 
-macOS 文件对话框可以按 ⌘⇧G 输入目录。浏览器逐行读取 JSONL，单个 JSON 文件上限为 128 MiB。大批量记录建议用命令行。不要同时导入一批记录的原始文件和二次归档。
+| 智能体 / 来源 | `--sources` 标识 | 自动发现 / 手动导入说明 |
+| --- | --- | --- |
+| Codex（含多账号与归档） | `codex`（`codex-default`、`codex-<account>`） | 默认会话、托管多账号目录与 `archived_sessions`（支持顶层符号链接） |
+| Claude Code | `claude`（别名 `claude-code`） | `~/.claude/projects` 会话 JSONL |
+| Kimi Code | `kimi`（别名 `kimi-code`） | `~/.kimi-code/sessions` 下的 `wire.jsonl` |
+| Gemini CLI | `gemini`（别名 `gemini-cli`） | 本机 Gemini CLI 会话日志 |
+| WorkBuddy / CodeBuddy | `workbuddy`、`codebuddy` | 本机 WorkBuddy 与 CodeBuddy 会话目录 |
+| Antigravity IDE / CLI | `agy`（`agy-ide`、`agy-cli`，别名 `antigravity`） | 本机 Antigravity IDE 与 CLI 历史记录 |
+| OpenCode / ZCode / Hermes | `opencode`、`zcode`、`hermes` | 通过 Node 22 内置 `node:sqlite` 直接只读解析本地数据库 |
+| Bot Studio / OpenBot | `botstudio`（`bot-studio`，别名 `openbot`） | 本机 Bot Studio / OpenBot 会话与任务记录 |
+| Pi / Grok | `pi`、`grok` | 本机 Pi 与 Grok 客户端会话日志 |
+| ChatGPT / ContextStudio / 通用 JSONL | 位置参数或浏览器拖放 | `conversations.json`（及数字分片）、`month-YYYY-MM.js` 或通用 `{ timestamp, sessionId, role: "user", content }` JSONL |
+
+浏览器单 JSON 文件上限为 128 MiB，大批量记录建议直接使用 `npx @harzva/context-wrapped --scan-local`。不要把同一批记录的原始日志与二次月度归档混在一起重复导入。
 
 ## 示例与口径
 
-[Harzva 的一页年报](https://harzva.online/context-wrapped/share/harzva/) 覆盖 2026 年 6 月 9 日到 12 月 6 日，按上海时间统计。2,190 场文字会话共 10,644 次输入。超过 20 轮的 102 场约占会话数的 4.7%，贡献了 52% 的输入。原档的模型与用量来自另一组有独立覆盖范围的记录，页面单独说明。示例中的一句原话经作者选择公开。
+[Harzva 的一页年报](https://harzva.online/context-wrapped/share/harzva/) 覆盖 2026 年 6 月 9 日到 12 月 6 日，按上海时间统计。2,190 场文字会话共 10,644 次输入；超过 20 轮的 102 场约占会话数的 4.7%，贡献了 52% 的输入。模型与用量统计来自带独立覆盖范围的记录，页面已单独注明。
 
-- 按设备当地时间分年。一条有时间的用户文字记录计一次输入，有输入的自然日计为活跃日。跨年会话按各年输入分别统计。没有记录的日期用零表示，不能据此推断停用。
-- 过滤可识别的工具回执、任务通知与代理委派。ChatGPT 沿当前分支回溯。Codex 优先采用用户事件，合并同一轮或相邻 15 秒内的同文镜像。还会按同源会话、消息标识或时间与内容指纹去重。缺少会话标识时按文件分组。
-- 会话深度分为 1、2–5、6–20、21 次及以上。开场与追问按时间排序。主题、动作和常用词来自固定词表，一条可命中多类。相同的长模板只投一次分类票。词表可能漏掉变体，也会误判。次数无法直接衡量效率、工作时长或成果。
-- 词云按一条消息对同一词最多投一次票，固定词表优先匹配较长的词。剔除链接、行内代码和引用后，展示至少出现两次的前 60 个词，画面选取其中放得下的高频词，展开「查看全部高频词排行」可按分类筛选并与词云联动。少于三个词时跳过词云。
-- **词条穿透追踪（Word X-Ray）**：点击常用词、口头禅原句、心智词云或高频词排行中的词条，可穿透查看该词主要流经哪些智能体工具、调用了哪些模型以及落在哪些工程或方向上（桌面端采用像素锁定流向图与 300px 恒宽原地检查器，移动端折叠为纵向脊柱）。
-- **工程版图与产出（Projects & Deliverables）**：按领域与形态汇总活跃工程数、线上网站与 Web、桌面与移动软件以及 CLI/技能/仓库，支持按形态筛选与交互式星座图查看关联智能体与模型。本机分析默认不公开具体工程名称，仅展示匿名方向与形态分布，需由用户在界面勾选或通过 `--include-projects` 显式开启。
-- 画像的八个轴表示消息提到了哪些领域。一条可涉及多个方向。最长轴对应提及最多的方向，其余轴按消息数等比缩放。该图不能代表能力评分。两个以上方向有记录时才显示。
-- 统计全部可识别模型（按具体模型与家族归类）、总建会话数、输入字数体量与有据可查的 Token 构成（Codex 采用增量并区分缓存命中，Claude 按消息去重并区分缓存读写）。按公开 LiteLLM 参考单价给出透明的美元与人民币参考估值，并区分精确拆分口径、缓存折算与免费档模型。
+- **时间与去重**：按设备当地时间分年；过滤可识别的工具回执、任务通知与代理委派，按同源会话、消息标识与短窗指纹去重。无记录的日期记为零，不代表停用。
+- **深度与词云**：会话深度分为 `1`、`2–5`、`6–20`、`21+` 轮；词云剔除链接、行内代码与引用，单条消息对同一词最多投一次票，重复长模板只计一次。频次不代表能力评分。
+- **词条穿透追踪（Word X-Ray）**：点击常用词、口头禅、词云或排行词条，穿透查看该词主要流经哪些智能体、调用了哪些模型、落在哪些工程或方向上。
+- **工程版图与产出（Projects & Deliverables）**：汇总活跃工程数、线上网站、桌面/移动应用与 CLI/仓库，支持按形态筛选和交互式星座图。默认仅脱敏密钥与凭据，保留脱敏后的工程短名；如需隐藏，可在界面取消勾选或传 `--hide-projects`。
+- **模型与 LiteLLM 估值**：归类全部可识别模型与家族，区分缓存读写与精确拆分口径，按公开 LiteLLM 参考单价给出透明的美元/人民币估值；可用 `--hide-cost` 或界面复选框关闭。
 
-## 分享和隐私
+## 分享与隐私保证
 
-- **全部由本地智能体分析**：原始对话记录只在你的设备上由你自己的智能体和离线脚本解析，不经过本站服务器，不要求账号或 API 密钥。
-- **公开页面仅为静态只读报告**：你在线上浏览的页面只是作者审查后决定公开的汇总成品（`connect-src 'none'`，无上传接口、无数据库、不含原始日志）。
-- **即使你也托管同款网站，也只托管最终报告，本地数据绝不泄露**：把核对过的只读 HTML 或 `--out-dir` 静态目录部署到自己的域名时，线上仅保留汇总报告本身；你的本机对话日志、项目路径与私密上下文永远留在本地。
+- **100% 本地解析**：原始聊天记录只由你本机的离线脚本或浏览器处理，不上传、不经过任何第三方服务器，无需登录账号或 API Key。
+- **仅脱敏密钥，可控分享**：密钥、Token、Bearer、密码等凭据与含密钥特征的名称在收集阶段自动脱敏；脱敏后的工程短名与估值默认展示以便完整复盘，导出只读分享页前可在界面或 CLI（`--hide-projects`、`--hide-cost`）一键关闭。
+- **公开站点纯静态只读**：[harzva.online](https://harzva.online/context-wrapped/) 与 [watchpaw.store](https://watchpaw.store/context-wrapped/) 仅托管作者审查后公开的静态只读报告（CSP `connect-src 'none'`，无后端上传、无数据库、不含原始日志）。自建站点同样只托管你核对过的静态文件，本地日志绝不外泄。
+- 如使用云端智能体协助撰写 `notes.json`，它只接收你显式提供的 `summary.json`；完全离线时可用本地模型或手动编写。请勿向仓库或 Issues 提交日志、个人成品或凭据。
 
-若你自行选用云端智能体协助撰写解读，它只接收你明确允许它读取的汇总 JSON。完全离线时可用本地模型或自己写解读。
+如需托管到自己的域名，可将核对过的 `--share` 文件作为 `index.html` 发布；若要镜像整套公开示例站，可运行：
 
-日期分布可能暴露作息。原话与工程名称默认不导出，离线版可由本人按需勾选「分享页公开项」（工程名称与产出明细、模型与 LiteLLM 估值、词条穿透追踪），CLI 可通过 `--include-projects` / `--hide-cost` 精细控制。请在分享前核对授权、署名、解读、图片和数字。清空页面不会删除已经保存的文件。请勿提交日志、个人成品或凭据到仓库和 Issues。
-
-想用自己的域名时，把检查过的 `--share` 文件作为静态页面的 `index.html` 发布即可；如果要镜像整套公开示例站点到多个域名或子路径，可运行 `node bin/reader.mjs --base-url https://your-domain.example/context-wrapped/ --out-dir dist` 生成对应 `canonical` 与社交卡片元数据的静态目录，分享链接会自动跟随当前访问域名和路径。也可以直接发送文件，无需经过 harzva.online。不要把任意第三方提交的 HTML 托管在自己的可信域名下。
+```sh
+node bin/reader.mjs --base-url https://your-domain.example/context-wrapped/ --out-dir dist
+```
 
 ## 开发
 
 ```sh
-node --test test/*.test.mjs
-node bin/reader.mjs
+npm test
+npm run build:site
 node bin/wrapped.mjs --offline --out context-wrapped.html
 ```
 
-`local/` 是本机生成器源码，`bin/` 是命令行和打包入口。用最后一条命令测试完整离线版。`docs/` 仅包含公开阅读页和展示资产，运行第二条命令可重新生成两份公开页面。GitHub Pages 是静态镜像。代码采用 MIT 许可。
+`local/` 为本机生成器与 `local/collectors/` 多智能体收集器源码，`bin/` 为命令行与站点打包入口，`docs/` 仅包含公开静态展示页。代码采用 MIT 许可。
 
 本机运行引导与统计口径说明参考了 [else human bench](https://elsewhere.news/zh/bench)。配色、年轮、配乐和视频渲染独立实现。
 
-**English** · Build an AI year in review on your own device. [Download the offline tool](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html) or run the Node CLI. Export a standalone HTML report, aggregate JSON, PNG and a portrait movie with optional original music. Bring your own agent for analysis. The [website](https://harzva.online/context-wrapped/) only displays published reports. The interface is in Chinese.
+**English** · Local-first AI year in review across 15+ coding agents and chat tools with zero npm dependencies (`Node.js >= 22`). Run `npx --yes @harzva/context-wrapped --list-sources` then `--scan-local` to generate a standalone interactive HTML report, aggregate JSON, read-only share page, and a 9:16 portrait MP4 with optional original music — completely on your own device. Live static demos: [harzva.online](https://harzva.online/context-wrapped/) · [watchpaw.store](https://watchpaw.store/context-wrapped/). The interface is in Chinese.

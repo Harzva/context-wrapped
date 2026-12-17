@@ -43,7 +43,7 @@
           <a class="text-button browse-link" href="#report">读年报 <span aria-hidden="true">↓</span></a>
         </div>
         <div class="hero-tools" aria-label="支持的来源">
-          <span>Codex</span><span>Claude Code</span><span>Kimi Code</span><span>ChatGPT</span>
+          <span>Codex</span><span>Claude Code</span><span>Kimi Code</span><span>WorkBuddy</span><span>Antigravity</span><span>15+ 智能体</span>
         </div>
       </div>
 
@@ -118,7 +118,7 @@
       </div>
       <div class="share-prefs" id="share-prefs" role="group" aria-label="分享页公开范围">
         <span class="share-prefs-label">分享页公开项</span>
-        <label class="score-option"><input type="checkbox" id="share-projects">公开工程名称与产出明细</label>
+        <label class="score-option"><input type="checkbox" id="share-projects" checked>公开工程名称与产出明细</label>
         <label class="score-option"><input type="checkbox" id="share-pricing" checked>公开模型与 LiteLLM 估值</label>
         <label class="score-option"><input type="checkbox" id="share-traces" checked>公开词条穿透追踪</label>
       </div>
@@ -453,8 +453,9 @@
             <li><span>Kimi Code</span><code>~/.kimi-code/sessions/</code><small>包括 wire.jsonl</small></li>
             <li><span>ChatGPT</span><code>conversations.json</code><small>从数据导出文件中选择</small></li>
             <li><span>ContextStudio</span><code>month-*.js</code><small>可选择一个月或多个文件</small></li>
+            <li><span>15+ 本机智能体</span><code>npx @harzva/context-wrapped --scan-local</code><small>自动发现 WorkBuddy、Antigravity、Gemini CLI、OpenCode、ZCode 等</small></li>
           </ul>
-          <p class="guide-note">在 Mac 的文件选择窗口按 ⌘ ⇧ G，即可粘贴上面的目录。请只选希望统计的文件。</p>
+          <p class="guide-note">在 Mac 的文件选择窗口按 ⌘ ⇧ G，即可粘贴上面的目录；也可以在终端运行上方命令一次扫描全部本机智能体。</p>
         </div>
         <div class="ai-prompt">
           <div><h3>让本机的 AI 助手生成年报</h3><p>复制这段本机运行口令，交给你正在使用的 AI 助手。</p></div>

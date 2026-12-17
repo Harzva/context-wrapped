@@ -6,7 +6,7 @@ const home = 'https://harzva.online/context-wrapped/';
 const repo = 'https://github.com/Harzva/context-wrapped';
 const escape = value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cta = '<button class="button-primary" type="button" data-copy="agent">复制给我的智能体 <span aria-hidden="true">↗</span></button>';
-const instruction = '请按 '+repo+' 的 SKILL.md 在本机生成我的 AI 协作年报。先确认年份和允许读取的目录。原始记录只交给本机统计程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON 和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。';
+const instruction = '请按 '+repo+' 的 SKILL.md 在本机生成我的 AI 协作年报。优先用零依赖命令 npx @harzva/context-wrapped：先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。';
 
 function reader(assets, report, landing, nonce, baseUrl = home) {
   const {icon,brand,music,art,sections} = assets;
@@ -87,11 +87,14 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
     <section class="page-width make-panel" id="make" aria-labelledby="make-title">
       <p class="section-index">CONTEXT WRAPPED <span>／</span> LOCAL</p>
       <h2 id="make-title">你的年报，交给自己的智能体。</h2>
-      <p>复制下面这段话，发给有本地文件权限的智能体。全部解析只在你的电脑本机完成，不上传原始记录；即使你也部署同款网站分享给朋友，线上托管的也只有你核对过的只读报告，绝不泄露本地数据。</p>
+      <p>复制下面这段话，发给有本地文件权限的智能体。支持免克隆零依赖扫描本机 Codex、Claude Code、Kimi Code、WorkBuddy、Antigravity 等 15+ 智能体会话，全部解析只在你的电脑本机完成，不上传原始记录；即使你也部署同款网站分享给朋友，线上托管的也只有你核对过的只读报告，绝不泄露本地数据。</p>
       <blockquote id="agent-request">${instruction}</blockquote>
       <div class="hero-actions">
         ${cta}
         <a class="text-button" href="${repo}#本机使用" target="_blank" rel="noreferrer">查看本机命令 ↗</a>
+      </div>
+      <div class="hero-tools" aria-label="支持的来源">
+        <span>Codex</span><span>Claude Code</span><span>Kimi Code</span><span>WorkBuddy</span><span>Antigravity</span><span>15+ 智能体</span>
       </div>
     </section>
   </main>

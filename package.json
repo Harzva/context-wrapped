@@ -1,11 +1,50 @@
 {
-  "name": "context-wrapped",
-  "version": "2.1.0",
-  "private": true,
-  "description": "Local-first year in review for your AI conversations",
+  "name": "@harzva/context-wrapped",
+  "version": "2.2.0",
+  "description": "Local-first year in review for your AI conversations across 15+ coding agents and chat tools",
   "type": "module",
-  "bin": { "context-wrapped": "./bin/wrapped.mjs" },
-  "scripts": { "test": "node --test test/*.test.mjs" },
-  "engines": { "node": ">=22" },
+  "bin": {
+    "context-wrapped": "./bin/wrapped.mjs"
+  },
+  "files": [
+    "bin/",
+    "docs/",
+    "local/",
+    "SKILL.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build:site": "node bin/reader.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "ai",
+    "wrapped",
+    "year-in-review",
+    "codex",
+    "claude-code",
+    "kimi-code",
+    "gemini-cli",
+    "chatgpt",
+    "opencode",
+    "local-first",
+    "privacy",
+    "cli"
+  ],
+  "homepage": "https://harzva.online/context-wrapped/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Harzva/context-wrapped.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Harzva/context-wrapped/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT"
 }

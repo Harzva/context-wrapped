@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const instruction = '请按 https://github.com/Harzva/context-wrapped 的 SKILL.md 在本机分析我选定的 AI 会话，生成带个性化解读的 HTML 年报和配乐 MP4。只用本地统计，不上传日志、年报或视频。';
+  const instruction = '请按 https://github.com/Harzva/context-wrapped 的 SKILL.md，用零依赖命令 npx @harzva/context-wrapped 在本机生成我的 AI 协作年报：先跑 --list-sources 确认本机 15+ 智能体会话目录与年份，再用 --scan-local 离线统计，生成带个性化解读的 HTML 年报、只读分享页与配乐 MP4。不上传日志、年报或视频。';
   const command = document.getElementById?.('ai-command');
   if (command) command.textContent = instruction;
   const demo = WrappedStats.demo();
@@ -25,6 +25,7 @@
   function reset() {
     cancel();
     reports = [];
+    delete demo.sharePrefs;
     current = demo;
     draw();
     window.closeImport();
@@ -122,7 +123,16 @@
       }
       signal.throwIfAborted();
       const {events, skipped, duplicates} = parser.finish();
-      const result = WrappedStats.build(events);
+      const pEl = document.getElementById?.('share-projects');
+      const cEl = document.getElementById?.('share-pricing');
+      const tEl = document.getElementById?.('share-traces');
+      const hasPrefsUi = Boolean(pEl || cEl || tEl);
+      const importPrefs = hasPrefsUi ? {
+        projects: pEl ? Boolean(pEl.checked) : true,
+        pricing: cEl ? Boolean(cEl.checked) : true,
+        traces: tEl ? Boolean(tEl.checked) : true
+      } : null;
+      const result = WrappedStats.build(events, hasPrefsUi ? { includeProjects: true } : undefined);
       const notes = [];
       if (large) notes.push(large + ' 份文件超出浏览器限制，请改用 CLI');
       if (failed) notes.push(failed + ' 份文件无法读完或解析');
@@ -139,6 +149,7 @@
       for (const report of result) {
         const suggestion = parser.suggestion(report.year);
         if (suggestion) window.suggestQuote?.(report,suggestion);
+        if (importPrefs) report.sharePrefs = { ...importPrefs };
       }
       reports = result;
       current = reports[0];
