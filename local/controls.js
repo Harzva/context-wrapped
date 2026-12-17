@@ -1,16 +1,76 @@
 (() => {
   'use strict';
-  const get = id=>document.getElementById(id);
-  const fmt = value=>value.toLocaleString('zh-CN');
-  const put = (id,text)=>{get(id).textContent=text;};
-  globalThis.localControls = (report, isDemo, years)=>{
+  const get = id => document.getElementById(id);
+  const fmt = value => value.toLocaleString('zh-CN');
+  const put = (id, text) => { const node = get(id); if (node) node.textContent = text; };
+  const suggested = new WeakMap();
+  const previewOwners = new WeakMap();
+  let active;
+
+  function syncShareCheckboxes(prefs) {
+    const pEl = get('share-projects');
+    const cEl = get('share-pricing');
+    const tEl = get('share-traces');
+    if (pEl) pEl.checked = Boolean(prefs.projects);
+    if (cEl) cEl.checked = Boolean(prefs.pricing);
+    if (tEl) tEl.checked = Boolean(prefs.traces);
+  }
+
+  function readShareCheckboxes(report) {
+    const pEl = get('share-projects');
+    const cEl = get('share-pricing');
+    const tEl = get('share-traces');
+    return {
+      projects: pEl ? Boolean(pEl.checked) : Boolean(report?.sharePrefs?.projects),
+      pricing: cEl ? Boolean(cEl.checked) : (report?.sharePrefs && 'pricing' in report.sharePrefs ? Boolean(report.sharePrefs.pricing) : !report?.pricingHidden),
+      traces: tEl ? Boolean(tEl.checked) : (report?.sharePrefs && 'traces' in report.sharePrefs ? Boolean(report.sharePrefs.traces) : true)
+    };
+  }
+
+  function previewFor(report) {
+    if (!report) return report;
+    const prefs = report.sharePrefs || readShareCheckboxes(report);
+    const preview = typeof globalThis.redactForShare === 'function'
+      ? globalThis.redactForShare(report, prefs)
+      : report;
+    if (preview && preview !== report) {
+      preview.sharePrefs = { ...prefs };
+      previewOwners.set(preview, report);
+    }
+    return preview;
+  }
+
+  function applySharePrefs() {
+    if (!active) return;
+    const prefs = readShareCheckboxes(active);
+    active.sharePrefs = prefs;
+    const preview = previewFor(active);
+    if (typeof globalThis.WrappedStory?.draw === 'function') {
+      globalThis.WrappedStory.draw(preview);
+    }
+    if (typeof globalThis.WrappedXRay?.applyPrefs === 'function') {
+      globalThis.WrappedXRay.applyPrefs(prefs);
+    }
+  }
+
+  globalThis.localControls = (report, isDemo, years) => {
+    active = report;
     const year = report.year;
+    const prev = report.sharePrefs && typeof report.sharePrefs === 'object' ? report.sharePrefs : null;
+    const prefs = {
+      projects: prev && 'projects' in prev ? Boolean(prev.projects) : Boolean(isDemo),
+      pricing: prev && 'pricing' in prev ? Boolean(prev.pricing) : !report.pricingHidden,
+      traces: prev && 'traces' in prev ? Boolean(prev.traces) : true
+    };
+    report.sharePrefs = prefs;
+    syncShareCheckboxes(prefs);
+
     document.querySelector('.browse-link').firstChild.textContent = isDemo ? '读年报 ' : '查看年报 ';
     document.querySelector('.hero-actions button').firstChild.textContent = isDemo ? '生成我的年报 ' : '导出音乐视频 ';
     document.querySelector('.hero-actions button').dataset.action = isDemo ? 'import' : 'video';
     get('author-link').hidden = !isDemo;
     get('short-cut').checked = !!report.short;
-    if (!isDemo && !get('export-music').checked) document.querySelector('.hero-actions button').firstChild.textContent='导出无声视频 ';
+    if (!isDemo && !get('export-music').checked) document.querySelector('.hero-actions button').firstChild.textContent = '导出无声视频 ';
     document.querySelector('.hero-deck').textContent = isDemo
       ? '从本机对话里，找回这一年常说的话、最投入的那一天。把它们做成一支音乐短片。'
       : year + ' 年，你在 ' + fmt(report.days) + ' 天里，和 AI 展开了 ' + fmt(report.sessions) + ' 场对话，发出了 ' + fmt(report.total) + ' 条消息。';
@@ -50,7 +110,6 @@
   function closeImport() {
     const dialog = get('import-dialog');
     if (dialog?.open) dialog.close();
-
   }
 
   function loadState(state = {}) {
@@ -75,34 +134,37 @@
   globalThis.showImport = showImport;
   globalThis.closeImport = closeImport;
   globalThis.loadState = loadState;
-  const suggested = new WeakMap();
-  let active;
   globalThis.suggestQuote = (r, v) => suggested.set(r, v);
   globalThis.updateQuoteOption = r => {
-    active = r;
-    const line = r.signature;
-    const suggestion = suggested.get(r);
-    get('quote-control').hidden = !suggestion;
-    get('quote-opt').checked = !!suggestion && line === suggestion;
-    put('quote-sample',suggestion ? '候选原句「'+suggestion.phrase+'」，出现 '+fmt(suggestion.count)+' 次。确认适合分享后再勾选。' : '');
+    const owner = previewOwners.get(r) || r;
+    active = owner;
+    const line = owner.signature;
+    const suggestion = suggested.get(owner);
+    const ctrl = get('quote-control');
+    if (ctrl) ctrl.hidden = !suggestion;
+    const opt = get('quote-opt');
+    if (opt) opt.checked = !!suggestion && line === suggestion;
+    put('quote-sample', suggestion ? '候选原句「' + suggestion.phrase + '」，出现 ' + fmt(suggestion.count) + ' 次。确认适合分享后再勾选。' : '');
   };
-  get('quote-opt').addEventListener('change',e=>{
-    if (!suggested.has(active)) return;
+  get('quote-opt')?.addEventListener('change', e => {
+    if (!active || !suggested.has(active)) return;
     if (e.target.checked) active.signature = suggested.get(active);
     else delete active.signature;
-    WrappedStory.quote(active);
+    WrappedStory.quote(previewFor(active));
   });
-  get('short-cut').addEventListener('change',e=>{
+  get('short-cut')?.addEventListener('change', e => {
+    if (!active) return;
     active.short = e.target.checked;
     WrappedViewer.lengthChanged(active);
     document.dispatchEvent(new Event('wrapped-style'));
   });
-  get('export-music').addEventListener('change',e=>{
+  get('export-music')?.addEventListener('change', e => {
     const b = document.querySelector('.hero-actions [data-action="video"]');
     if (b) b.firstChild.textContent = e.target.checked ? '导出音乐视频 ' : '导出无声视频 ';
   });
-
-
+  for (const id of ['share-projects', 'share-pricing', 'share-traces']) {
+    get(id)?.addEventListener('change', applySharePrefs);
+  }
 
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-action]');

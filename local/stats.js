@@ -2,6 +2,8 @@
 (() => {
   'use strict';
   const META_KEY = Symbol.for('WrappedParser.meta');
+  const INSIGHTS_LOCAL_PROJECTS_KEY = Symbol.for('WrappedInsights.localProjects');
+  const STATS_LOCAL_PROJECTS_KEY = Symbol.for('WrappedStats.localProjects');
   const allowed = new Set(globalThis.WrappedInsights?.tools || ['Codex', 'Claude Code', 'Kimi Code', 'ChatGPT']);
   const zeros = n => Array(n).fill(0);
   const lengthOfYear = y => (Date.UTC(y + 1, 0) - Date.UTC(y, 0)) / 86400000;
@@ -23,8 +25,29 @@
     }
     return null;
   }
-  function build(events, meta) {
-    const sourceMeta = meta ?? (events && typeof events === 'object' ? events[META_KEY] : null);
+  function build(events, metaOrOptions, extraOptions) {
+    const eventMeta = events && typeof events === 'object' ? events[META_KEY] : null;
+    let sourceMeta = eventMeta;
+    let includeProjects = false;
+    let signature = null;
+    if (metaOrOptions && typeof metaOrOptions === 'object') {
+      if (metaOrOptions.includeProjects !== undefined) includeProjects = Boolean(metaOrOptions.includeProjects);
+      if (metaOrOptions.signature && typeof metaOrOptions.signature === 'object') signature = metaOrOptions.signature;
+      if (metaOrOptions.meta && typeof metaOrOptions.meta === 'object') {
+        sourceMeta = metaOrOptions.meta;
+      } else if (
+        metaOrOptions.years ||
+        Number.isSafeInteger(metaOrOptions.createdSessions) ||
+        Number.isSafeInteger(metaOrOptions.delegatedSessions) ||
+        Object.keys(metaOrOptions).some(k => /^\d{4}$/.test(k))
+      ) {
+        sourceMeta = metaOrOptions;
+      }
+    }
+    if (extraOptions && typeof extraOptions === 'object') {
+      if (extraOptions.includeProjects !== undefined) includeProjects = Boolean(extraOptions.includeProjects);
+      if (extraOptions.signature && typeof extraOptions.signature === 'object') signature = extraOptions.signature;
+    }
     const byYear = new Map();
     for (const event of events) {
       if (!Number.isFinite(event?.ts) || !Number.isSafeInteger(event.session)) continue;
@@ -66,10 +89,21 @@
         report.streak = Math.max(report.streak, run);
       }
       if (globalThis.WrappedInsights) {
-        report.insights = WrappedInsights.summarize(report, records, {
+        const sumOpts = {
           createdSessions: report.createdSessions,
-          delegatedSessions
-        });
+          delegatedSessions,
+          includeProjects
+        };
+        if (signature) sumOpts.signature = signature;
+        report.insights = WrappedInsights.summarize(report, records, sumOpts);
+        const localProjects = report.insights?.[INSIGHTS_LOCAL_PROJECTS_KEY];
+        if (localProjects) {
+          Object.defineProperty(report, STATS_LOCAL_PROJECTS_KEY, {
+            value: localProjects,
+            enumerable: false,
+            configurable: true
+          });
+        }
       }
       return report;
     }).sort((a, b) => b.year - a.year);

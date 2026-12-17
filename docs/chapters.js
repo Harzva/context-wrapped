@@ -160,7 +160,7 @@
     return 'Other';
   }
 
-  function safeModels(rawList) {
+  function safeModels(rawList, hideCost = false) {
     if (!Array.isArray(rawList)) return [];
     const P = globalThis.WrappedPricing;
     const rows = [];
@@ -202,7 +202,10 @@
         actualUsd = free ? 0 : Math.max(0, num(item.costUsd ?? item.usd));
         listUsd = Math.max(actualUsd, num(item.listUsd));
       }
-      if (free) actualUsd = 0;
+      if (free || hideCost) {
+        actualUsd = 0;
+        if (hideCost) listUsd = 0;
+      }
 
       const rawBasis = typeof item.basis === 'string' && /^(?:exact|estimated|unpriced)$/.test(item.basis) ? item.basis : null;
       const basis = est?.basis || rawBasis || (splitSum > 0 ? 'exact' : tok > 0 ? 'estimated' : 'unpriced');
@@ -230,13 +233,14 @@
     const original = report.archive && typeof report.archive === 'object' ? report.archive : null;
     const P = globalThis.WrappedPricing;
     const fx = P?.FX_CNY || 7.25;
+    const pricingHidden = Boolean(report.pricingHidden || report.sharePrefs?.pricing === false);
 
     const rawSource = original
       ? (Array.isArray(original.models) && original.models.length
         ? original.models
         : (original.model ? [{ name: original.model, count: original.modelCount }] : []))
       : (Array.isArray(x.models) ? x.models : []);
-    const models = safeModels(rawSource);
+    const models = safeModels(rawSource, pricingHidden);
 
     const topModels = [];
     const seenNames = new Set();
@@ -290,10 +294,10 @@
       }
     }
 
-    const summedActualUsd = models.reduce((s, m) => s + m.actualUsd, 0);
-    const summedListUsd = models.reduce((s, m) => s + m.listUsd, 0);
-    const totalCostUsd = summedActualUsd > 0 ? summedActualUsd : Math.max(0, num(original?.totalCostUsd ?? x.totalCostUsd));
-    const totalListUsd = summedListUsd > 0 ? summedListUsd : Math.max(totalCostUsd, num(original?.totalListUsd ?? x.totalListUsd));
+    const summedActualUsd = pricingHidden ? 0 : models.reduce((s, m) => s + m.actualUsd, 0);
+    const summedListUsd = pricingHidden ? 0 : models.reduce((s, m) => s + m.listUsd, 0);
+    const totalCostUsd = pricingHidden ? 0 : (summedActualUsd > 0 ? summedActualUsd : Math.max(0, num(original?.totalCostUsd ?? x.totalCostUsd)));
+    const totalListUsd = pricingHidden ? 0 : (summedListUsd > 0 ? summedListUsd : Math.max(totalCostUsd, num(original?.totalListUsd ?? x.totalListUsd)));
     const displayUsd = totalCostUsd > 0 ? totalCostUsd : totalListUsd;
     const displayCny = displayUsd * fx;
     const exactCount = models.filter(m => m.tokens > 0 && !m.free && m.basis === 'exact').length;
@@ -317,13 +321,22 @@
     const rawDate = original?.pricingDate || x.pricingDate || P?.updated || '2026-12';
     const pricingDate = typeof rawDate === 'string' && /^20\d{2}-\d{2}$/.test(rawDate.trim()) ? rawDate.trim() : '2026-12';
 
+    const rawPf = report.portfolio || x.portfolio || original?.portfolio;
+    const pfProjects = Math.max(0, integer(rawPf?.totalProjects));
+    const pfWebsites = Math.max(0, integer(rawPf?.deliverables?.websites));
+    const pfSoftware = Math.max(0, integer(rawPf?.deliverables?.software));
+    const pfTools = Math.max(0, integer(rawPf?.deliverables?.agentTools ?? rawPf?.deliverables?.tools));
+    const portfolio = pfProjects > 0 || pfWebsites > 0 || pfSoftware > 0 || pfTools > 0
+      ? { totalProjects: pfProjects, websites: pfWebsites, software: pfSoftware, agentTools: pfTools }
+      : null;
+
     const words = (x.wordCloud || []).filter(w=>w.count>=2 && /^[\p{Script=Han}a-z0-9]{1,18}$/iu.test(w.name));
     const radar = x.radar?.length===8 ? x.radar : [];
     return {
       words, radar, model, models, topModels, leadBySessions, modelTotalCount,
       modelSessions, tokenSessions, tokens, peakTokens, tokenMix,
       totalCostUsd, totalListUsd, displayUsd, displayCny, costBasisNote, fx,
-      pricingSource, pricingDate,
+      pricingSource, pricingDate, pricingHidden, portfolio,
       createdSessions, totalChars, totalWords, avgLength,
       archive: original?.sessions, tips: tips(report)
     };
@@ -842,13 +855,21 @@
         {value: fmt(view.createdSessions), label: view.createdSessions > view.sessions ? '总建会话' : '场会话', color: C.orchid},
         thirdStat
       ], 1026, {valueSize: 39});
+      const pfBrief = view.portfolio
+        ? [
+            view.portfolio.totalProjects > 0 ? fmt(view.portfolio.totalProjects) + ' 工程' : '',
+            view.portfolio.websites > 0 ? fmt(view.portfolio.websites) + ' 站点' : '',
+            view.portfolio.software > 0 ? fmt(view.portfolio.software) + ' 软件' : ''
+          ].filter(Boolean).join(' · ')
+        : '';
       const summary=[
         view.totalChars > 0 && view.displayUsd > 0 ? charsLabel(view.totalChars) : null,
+        pfBrief || null,
         view.topTool?.name,
         view.topIntent?.name,
-        view.topTopic?.name
+        pfBrief ? null : view.topTopic?.name
       ].filter(Boolean);
-      if (summary.length) fitText(ctx,summary.join('   /   '),72,1138,575,25,18,C.aqua,550);
+      if (summary.length) fitText(ctx,summary.join('   /   '),72,1138,575,25,17,C.aqua,550);
     }
 
     function drawCloud(ctx,v,t,p) {
@@ -887,7 +908,18 @@
         circle(ctx,72+width, y+28,8+2*Math.sin(t*6-i),ctx.fillStyle,1,0,true);
       });
       if (rows.length<3) drawRibbon(ctx,t,975,v.total);
-      else text(ctx,'按我发出的消息条数排序',72,1136,23,C.muted,450);
+      else {
+        const pfParts = v.portfolio
+          ? [
+              v.portfolio.totalProjects > 0 ? fmt(v.portfolio.totalProjects) + ' 个工程' : '',
+              v.portfolio.websites > 0 ? fmt(v.portfolio.websites) + ' 个站点' : '',
+              v.portfolio.software > 0 ? fmt(v.portfolio.software) + ' 款软件' : '',
+              v.portfolio.agentTools > 0 ? fmt(v.portfolio.agentTools) + ' 套工具' : ''
+            ].filter(Boolean)
+          : [];
+        if (pfParts.length >= 2) fitText(ctx, '落地版图：' + pfParts.join(' · '), 72, 1136, 576, 22, 16, C.muted, 500);
+        else text(ctx,'按我发出的消息条数排序',72,1136,23,C.muted,450);
+      }
     }
 
     function drawModel(ctx,v,t,p) {

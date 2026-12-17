@@ -9,6 +9,61 @@
   for (const tool of globalThis.WrappedInsights?.tools ?? []) tools.set(tool.toLowerCase(),tool);
   const id = v => typeof v === 'string' ? v.trim() : Number.isSafeInteger(v) ? String(v) : '';
 
+  const PROJECT_ALLOW_RE = /^[A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff._ -]{0,31}$/;
+  const PROJECT_SECRET_RE = /(?:^|[_ .-])(?:sk|pk|rk|wk|gh[pousr]|glpat|xox[baprs]|hf|npm|pypi)[_-][a-z0-9_-]{8,}|(?:^|[_ .-])(?:github_pat_[a-z0-9_]{8,}|AIza[0-9A-Za-z_-]{12,}|AKIA[0-9A-Z]{12,})|(?:^|[_ .-])(?:bearer|apikey|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|secret[_-]?key|password|passwd|credential)|(?:密钥|秘钥|密码|令牌|口令|凭据|验证码)/i;
+  const PROJECT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}(?:-[0-9a-f]{4}(?:-[0-9a-f]{12})?)?$/i;
+  const PROJECT_HEX_RE = /^[0-9a-f]{16,}$/i;
+  const PROJECT_NUM_DATE_RE = /^\d+(?:[-_.]\d+)*$/;
+  const PROJECT_SENSITIVE_EXT_RE = /\.(?:env|pem|key|p12|pfx|crt|cer|jks|kdbx|secret|jsonl|ndjson|json|log|sqlite|db)$/i;
+  const PROJECT_ROOT_HOME_OR_VOL_RE = /^(?:[a-z]:)?\/(?:users|home|volumes|mnt|media)\/[^/]+$/i;
+  const PROJECT_ENCODED_PATH_RE = /^(?:proj[_-])?(?:[a-z][-_])?(?:users|home|volumes|mnt|media|private[-_]var|var[-_]folders|library[-_]caches|library[-_]application)[-_]/i;
+  const GENERIC_DIRS = new Set([
+    'home', 'users', 'user', 'mac', 'root', 'admin', 'administrator',
+    'desktop', 'downloads', 'download', 'tmp', 'temp', 'documents', 'document',
+    'src', 'source', 'app', 'apps', 'applications', 'volumes',
+    'var', 'etc', 'usr', 'opt', 'bin', 'lib', 'library', 'system', 'mnt', 'media',
+    'workspace', 'workspaces', 'work', 'projects', 'project', 'repos', 'repo',
+    'builds', 'build', 'dist', 'out', 'output', 'public', 'default', 'unknown',
+    'none', 'null', 'undefined', 'untitled', 'new folder', 'unassigned', 'unattributed',
+    '桌面', '下载', '文稿', '文档', '新建文件夹', '未归属工程', '未归属', '其他工程', '未命名', '未命名项目', '未命名工程'
+  ]);
+
+  function sanitizeProject(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 512) return '';
+    if (/[\u0000-\u001f\u007f<>]/.test(trimmed) || trimmed.includes('://')) return '';
+    const normalized = trimmed.replaceAll('\\', '/').replace(/\/+$/, '');
+    if (!normalized || PROJECT_ROOT_HOME_OR_VOL_RE.test(normalized)) return '';
+    const base = (normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized).trim();
+    if (!base || base.includes('..') || base.endsWith('.')) return '';
+    if (!PROJECT_ALLOW_RE.test(base)) return '';
+    if (GENERIC_DIRS.has(base.toLowerCase())) return '';
+    if (PROJECT_ENCODED_PATH_RE.test(base)) return '';
+    if (PROJECT_SENSITIVE_EXT_RE.test(base)) return '';
+    if (PROJECT_UUID_RE.test(base) || PROJECT_HEX_RE.test(base) || PROJECT_NUM_DATE_RE.test(base)) return '';
+    if (/\d{10,}/.test(base) || PROJECT_SECRET_RE.test(base)) return '';
+    return base;
+  }
+
+  function pickProject(obj, fallback = '') {
+    if (obj && typeof obj === 'object') {
+      const v = id(obj.project) || id(obj.projectPath) || id(obj.project_path) || id(obj.cwd) || id(obj.workdir) || id(obj.workspace);
+      if (v) return v;
+    }
+    return id(fallback);
+  }
+
+  function pickProjectSlug(obj, fallback = '') {
+    if (obj && typeof obj === 'object') {
+      for (const candidate of [obj.project, obj.projectPath, obj.project_path, obj.cwd, obj.workdir, obj.workspace]) {
+        const slug = sanitizeProject(candidate);
+        if (slug) return slug;
+      }
+    }
+    return sanitizeProject(fallback);
+  }
+
   // Non-cryptographic, transient matching keys. Never exported as an identifier.
   function fingerprint(text) {
     let a = 2166136261, b = 5381;
@@ -68,6 +123,7 @@
     const createdByYear = new Map(), delegatedByYear = new Map(), humanByYear = new Map();
     const insights = globalThis.WrappedInsights, usage = globalThis.WrappedUsage?.create();
     const privateLabels = new Map();
+    const sessionProjects = new Map();
     let lastMeta = null;
     // Optional browser-only suggestion. Keep text outside events and statistics.
     const candidates = new Map();
@@ -243,11 +299,19 @@
         // Only short, plain Chinese sentences. Never suggest links, paths,
         // digits, handles or text with common private-data labels.
         if (suggestQuotes && /^[\u4e00-\u9fff，。？！、]{5,16}$/.test(text) &&
-            !/密码|电话|密钥|令牌|秘钥|住址|帐号|账号|邮箱|身份|联系|验证码|口令|地址|姓名/.test(text)) row.quote = text;
+            !/密码|电话|密钥|令牌|秘钥|住址|帐号|账号|邮箱|身份|联系|验证码|口令|地址|姓名/.test(text)) {
+          row.quote = text;
+          Object.defineProperty(signs, 'quote', { value: text, enumerable: false, configurable: true });
+        }
         if (text.length > 160) signs.template = numberFor(text);
         if (labels) {
-          signs.project = numberFor(labels.project);
-          signs.agent = numberFor(labels.agent);
+          const rawProject = pickProject(labels);
+          signs.project = numberFor(rawProject);
+          if (Object.hasOwn(labels, 'agent')) signs.agent = numberFor(labels.agent);
+          const projectName = pickProjectSlug(labels);
+          if (projectName) {
+            Object.defineProperty(signs, 'projectName', { value: projectName, enumerable: false, configurable: true });
+          }
         }
       }
       if (codex) file.pending.push({ ...row, ...codex });
@@ -289,6 +353,8 @@
         file.ignore = delegated(p);
         const metaTs = millis(r.timestamp ?? p.timestamp);
         const metaKey = sessionOf('Codex', scopeOf('Codex', file.sid));
+        const metaProj = pickProject(p);
+        if (metaProj && !file.ignore) sessionProjects.set(metaKey, metaProj);
         if (file.ignore) {
           if (metaTs !== null) noteDelegated(metaKey, metaTs);
           else file.delegatedPending = metaKey;
@@ -308,6 +374,10 @@
         }
         const ts = millis(r.timestamp ?? p.timestamp);
         const key = sessionOf('Codex', scopeOf('Codex', file.sid || p.session_id));
+        if (r.type === 'turn_context') {
+          const turnProj = pickProject(p);
+          if (turnProj) sessionProjects.set(key, turnProj);
+        }
         if (ts !== null) noteCreated(key, ts);
         if (usage && (r.type === 'turn_context' || p.type === 'token_count')) {
           const activeModel = id(p.model) || (p.type === 'token_count' ? file.model : '');
@@ -316,7 +386,10 @@
         }
         const primary = r.type === 'event_msg' && p.type === 'user_message';
         if (primary || (r.type === 'response_item' && p.type === 'message' && p.role === 'user')) {
-          add('Codex', file.sid || p.session_id, r.timestamp ?? p.timestamp, p.message ?? p.content, p.id, { turn, primary });
+          const proj = pickProject(p, sessionProjects.get(key));
+          if (proj) sessionProjects.set(key, proj);
+          add('Codex', file.sid || p.session_id, r.timestamp ?? p.timestamp, p.message ?? p.content, p.id,
+            { turn, primary }, proj ? { project: proj } : null);
         }
         return;
       }
@@ -333,6 +406,8 @@
         const ts = millis(r.timestamp);
         if (!r.agentId && !delegated(r.message)) {
           const key = sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId));
+          const proj = pickProject(r);
+          if (proj) sessionProjects.set(key, proj);
           if (ts !== null) noteCreated(key, ts);
           usage?.observe(key, ts, r.message.model, usage.claude(r.message.usage),
             id(r.message.id) ? fingerprint(id(r.message.id)) : null);
@@ -343,10 +418,17 @@
       if (r.type === 'user' && r.message?.role === 'user') {
         const ts = millis(r.timestamp);
         if (!r.agentId && !r.toolUseResult && !delegated(r.message)) {
-          if (ts !== null) noteCreated(sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId)), ts);
-          add('Claude Code', r.sessionId, r.timestamp, r.message.content, r.uuid ?? r.message.id);
+          const key = sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId));
+          const proj = pickProject(r, sessionProjects.get(key));
+          if (proj) sessionProjects.set(key, proj);
+          if (ts !== null) noteCreated(key, ts);
+          add('Claude Code', r.sessionId, r.timestamp, r.message.content, r.uuid ?? r.message.id,
+            null, proj ? { project: proj } : null);
         } else if (!r.agentId && !delegated(r.message)) {
-          if (ts !== null) noteCreated(sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId)), ts);
+          const key = sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId));
+          const proj = pickProject(r);
+          if (proj) sessionProjects.set(key, proj);
+          if (ts !== null) noteCreated(key, ts);
         } else if (r.agentId && ts !== null) {
           noteDelegated(scopeOf('Claude Code', (id(r.sessionId) || 'file' + file.number) + ':agent:' + id(r.agentId)), ts);
         }
@@ -356,6 +438,8 @@
           if (model) file.model = model;
           const ts = millis(r.time ?? r.timestamp);
           const key = sessionOf('Kimi Code', scopeOf('Kimi Code', r.sessionId ?? file.wire));
+          const proj = pickProject(r);
+          if (proj) sessionProjects.set(key, proj);
           if (ts !== null) {
             noteCreated(key, ts);
             if (model) usage?.observe(key, ts, model);
@@ -366,6 +450,8 @@
           file.kimiUsageSeen = true;
           const ts = millis(r.time ?? r.timestamp);
           const key = sessionOf('Kimi Code', scopeOf('Kimi Code', r.sessionId ?? file.wire));
+          const proj = pickProject(r);
+          if (proj) sessionProjects.set(key, proj);
           const model = kimiModel(r.model) || file.model;
           if (ts !== null) noteCreated(key, ts);
           const rec = kimiUsage(r.usage);
@@ -382,6 +468,8 @@
         if (delegated(meta)) {
           if (ts !== null) noteDelegated(key, ts);
         } else {
+          const proj = pickProject(meta, pickProject(r, sessionProjects.get(key)));
+          if (proj) sessionProjects.set(key, proj);
           if (ts !== null) noteCreated(key, ts);
           if (m?.role === 'assistant') {
             const rawModel = typeof meta.model === 'string' ? meta.model :
@@ -397,18 +485,23 @@
           }
           if (m?.role === 'user' && (!meta.source || meta.source === 'input')) {
             add('Kimi Code', r.sessionId ?? meta.sessionId ?? file.wire, r.time ?? meta.createdAt,
-                m.content, meta.promptId ?? m.id);
+                m.content, meta.promptId ?? m.id, null, proj ? { project: proj } : null);
           }
         }
       } else if (r.role === 'user' && (!r.type || r.type === 'message')) {
         const ts = millis(r.timestamp);
         const sid = r.sessionId ?? r.session_id;
-        if (ts !== null) noteCreated(sessionOf('Other', scopeOf('Other', sid)), ts);
-        add('Other', sid, r.timestamp, r.content, r.id);
+        const key = sessionOf('Other', scopeOf('Other', sid));
+        const proj = pickProject(r, sessionProjects.get(key));
+        if (proj) sessionProjects.set(key, proj);
+        if (ts !== null) noteCreated(key, ts);
+        add('Other', sid, r.timestamp, r.content, r.id, null, proj ? { project: proj } : null);
       } else if (r.role === 'assistant' && (!r.type || r.type === 'message')) {
         const ts = millis(r.timestamp);
         const sid = r.sessionId ?? r.session_id;
         const key = sessionOf('Other', scopeOf('Other', sid));
+        const proj = pickProject(r);
+        if (proj) sessionProjects.set(key, proj);
         if (ts !== null) noteCreated(key, ts);
         if (usage && ts !== null && (r.model || r.usage)) {
           const rec = r.usage && typeof r.usage === 'object' ? (usage.direct?.(r.usage) ?? null) : null;
@@ -416,7 +509,13 @@
         }
       } else if ((r.type === 'system' || r.type === 'summary' || r.type === 'progress') && id(r.sessionId) && !r.agentId) {
         const ts = millis(r.timestamp);
-        if (ts !== null) noteCreated(sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId)), ts);
+        const key = sessionOf('Claude Code', scopeOf('Claude Code', r.sessionId));
+        const proj = pickProject(r);
+        if (proj) sessionProjects.set(key, proj);
+        if (ts !== null) noteCreated(key, ts);
+      } else if (file.wire && (!r.agentId || r.agentId === 'main')) {
+        const proj = pickProject(r);
+        if (proj) sessionProjects.set(sessionOf('Kimi Code', scopeOf('Kimi Code', r.sessionId ?? file.wire)), proj);
       }
     }
     function json(value) {
@@ -499,5 +598,5 @@
     startFile();
     return { startFile, line, json, finish, suggestion, meta: () => lastMeta ?? buildMeta(usage?.summary?.()) };
   }
-  globalThis.WrappedParser = Object.freeze({ create });
+  globalThis.WrappedParser = Object.freeze({ create, sanitizeProject });
 })();

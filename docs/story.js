@@ -48,6 +48,13 @@
     return n;
   };
   const safeHttps = url => typeof url === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(url.trim()) ? url.trim() : '';
+  const getWordTraces = r => {
+    if (!r || r.sharePrefs?.traces === false) return null;
+    const raw = r.insights?.wordTraces || r.archive?.wordTraces || r.wordTraces;
+    return raw && typeof raw === 'object' ? raw : null;
+  };
+  const hasTrace = (traces, word) => Boolean(traces && word && Object.prototype.hasOwnProperty.call(traces, word));
+  const isPricingHidden = r => Boolean(r?.pricingHidden || r?.sharePrefs?.pricing === false);
 
   function date(report, day) {
     const d = new Date(Date.UTC(report.year, 0, day + 1));
@@ -59,20 +66,79 @@
   let modelsExpanded = false;
   let activePersona = null;
   let activeTone = 'roast';
+  let activeVoiceKey = 'intents';
+  let selectedTracePhrase = '';
+
+  function triggerTrace(word, scroll = true) {
+    if (!word) return;
+    selectedTracePhrase = word;
+    const host = get('voice-chart');
+    if (host) {
+      for (const btn of host.querySelectorAll('button.rank-row.is-traceable')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.traceWord === word));
+      }
+    }
+    globalThis.WrappedXRay?.selectWord?.(word, { scroll });
+  }
+
+  function bindTraceButton(btn) {
+    if (!btn || btn.dataset.traceBound) return;
+    btn.dataset.traceBound = '1';
+    btn.addEventListener('click', () => {
+      const word = btn.dataset.traceWord;
+      if (word) triggerTrace(word, true);
+    });
+  }
 
   function quote(r) {
-    const x = r.insights, phrase = x.phrases[0], line = r.signature;
+    const x = r.insights || {}, phrase = x.phrases?.[0], line = r.signature;
+    const traces = getWordTraces(r);
+    let tracedPhrase = '';
     put('words-title', line ? '这一年，反复说的那句话。' : phrase ? '常挂在嘴边的词。' : '每次开聊，都有自己的节奏。');
     if (line) {
       const phraseText = line.phrase.replace(/^(.{3,8}，)(.{2,8})$/, '$1\n$2');
       put('signature', '「' + phraseText + '」');
       put('voice-count', '在 ' + fmt(line.sessions) + ' 场对话中，完整说了 ' + fmt(line.count) + ' 次。');
+      if (hasTrace(traces, line.phrase)) tracedPhrase = line.phrase;
     } else if (phrase) {
       put('signature', '「' + phrase.name + '」');
       put('voice-count', fmt(x.short) + ' 条短消息里，有 ' + fmt(phrase.count) + ' 条用到了这个词。');
+      if (hasTrace(traces, phrase.name)) tracedPhrase = phrase.name;
     } else {
       put('signature', fmt(r.total - r.sessions) + ' 次追问');
       put('voice-count', '每场会话的首条输入之外，其余消息都算一次追问。');
+    }
+    const sigNode = get('signature');
+    if (sigNode) {
+      sigNode.classList.toggle('is-traceable', Boolean(tracedPhrase));
+      if (tracedPhrase) {
+        sigNode.dataset.traceWord = tracedPhrase;
+        sigNode.setAttribute('role', 'button');
+        sigNode.setAttribute('tabindex', '0');
+        sigNode.setAttribute('aria-label', '穿透查看「' + tracedPhrase + '」对应的智能体、模型与工程');
+      } else {
+        delete sigNode.dataset.traceWord;
+        sigNode.removeAttribute('role');
+        sigNode.removeAttribute('tabindex');
+        sigNode.removeAttribute('aria-label');
+      }
+      let cueBtn = get('signature-trace');
+      if (!cueBtn && tracedPhrase && sigNode.parentNode) {
+        cueBtn = el('button', 'text-button signature-trace', '点击穿透查看模型与工程 →');
+        cueBtn.type = 'button';
+        cueBtn.id = 'signature-trace';
+        sigNode.insertAdjacentElement('afterend', cueBtn);
+      }
+      if (cueBtn) {
+        bindTraceButton(cueBtn);
+        cueBtn.hidden = !tracedPhrase;
+        if (tracedPhrase) {
+          cueBtn.dataset.traceWord = tracedPhrase;
+          cueBtn.textContent = '点击穿透查看模型与工程 →';
+        } else {
+          delete cueBtn.dataset.traceWord;
+        }
+      }
     }
     put('voice-nudge', x.nudges ? '有 ' + fmt(x.nudges) + ' 次，整句话只有「继续」、continue 或意思相近的短句。' :
       x.repeat ? '同一句短消息，最多重复了 ' + fmt(x.repeat) + ' 次。' : '一场会话的输入中位数是 ' + fmt(x.median) + ' 条。');
@@ -80,23 +146,41 @@
   }
 
   function chart(key) {
-    const x = active.insights, rows = x[key];
+    activeVoiceKey = key;
+    const x = active.insights || {}, rows = Array.isArray(x[key]) ? x[key] : [];
     const host = get('voice-chart');
     if (!host) return;
     for (const b of document.querySelectorAll('[data-voice]')) b.setAttribute('aria-pressed', String(b.dataset.voice === key));
     host.replaceChildren();
-    const peak = rows[0]?.count;
+    const peak = rows[0]?.count || 1;
+    const traces = key === 'phrases' ? getWordTraces(active) : null;
+    let anyTraceable = false;
     for (const item of rows) {
-      const row = el('div', 'rank-row');
+      const canTrace = hasTrace(traces, item.name);
+      if (canTrace) anyTraceable = true;
+      const row = el(canTrace ? 'button' : 'div', canTrace ? 'rank-row is-traceable' : 'rank-row');
+      if (canTrace) {
+        row.type = 'button';
+        row.dataset.traceWord = item.name;
+        row.setAttribute('aria-pressed', String(item.name === selectedTracePhrase));
+        row.setAttribute('aria-label', '「' + item.name + '」' + fmt(item.count) + ' 条，点击穿透查看模型与工程');
+        row.addEventListener('click', () => triggerTrace(item.name, true));
+      }
       const track = el('span', 'rank-track'), fill = el('i', 'rank-fill');
       fill.style.setProperty('--bar-width', item.count / peak * 100 + '%');
       track.append(fill);
       row.append(el('span', 'rank-name', item.name), track, el('span', 'rank-count', fmt(item.count) + ' 条'));
+      if (canTrace) {
+        const cue = el('span', 'trace-cue', '穿透 →');
+        cue.setAttribute('aria-hidden', 'true');
+        row.append(cue);
+      }
       host.append(row);
     }
     if (!rows.length) host.append(el('p', 'empty-chart', key === 'phrases' ? '暂时没有出现两次以上的常用词。' : '这些消息没有匹配到词库里的分类。'));
-    put('voice-caption', key === 'phrases' ? '只统计不超过 120 个字符的输入，每条消息中的同一个词只计一次。' :
-      '共分析 ' + fmt(x.classified) + ' 条输入' + (key === 'intents' ? '，其中 ' + fmt(x.tagged) + ' 条能识别出动作' : '') + '。一条可以归入多类。');
+    put('voice-caption', key === 'phrases'
+      ? '只统计不超过 120 个字符的输入，每条消息中的同一个词只计一次。' + (anyTraceable ? '点击词条可穿透查看模型与工程。' : '')
+      : '共分析 ' + fmt(x.classified) + ' 条输入' + (key === 'intents' ? '，其中 ' + fmt(x.tagged) + ' 条能识别出动作' : '') + '。一条可以归入多类。');
   }
 
   function behavior(r) {
@@ -120,6 +204,7 @@
   function summarizeModels(r) {
     const P = globalThis.WrappedPricing;
     const fx = P?.FX_CNY || 7.25;
+    const pricingHidden = isPricingHidden(r);
     const arc = r.archive && typeof r.archive === 'object' ? r.archive : null;
     const x = r.insights && typeof r.insights === 'object' ? r.insights : {};
 
@@ -193,10 +278,13 @@
         actualUsd = isFree ? 0 : posNum(item.costUsd ?? item.usd);
         listUsd = posNum(item.listUsd) || posNum(item.costUsd ?? item.usd);
       }
-      if (isFree) actualUsd = 0;
+      if (isFree || pricingHidden) {
+        actualUsd = 0;
+        if (pricingHidden) listUsd = 0;
+      }
 
       const basis = isOther
-        ? (posNum(item.costUsd ?? item.usd) > 0 ? 'estimated' : 'unpriced')
+        ? (posNum(item.costUsd ?? item.usd) > 0 && !pricingHidden ? 'estimated' : 'unpriced')
         : (est?.basis || (hasSplit ? 'exact' : effTokens > 0 ? 'estimated' : 'unpriced'));
       rows.push({
         name: rawName,
@@ -255,10 +343,10 @@
     const peakTokens = Math.round(posNum(arc?.peak ?? arc?.peakTokens ?? x.peakTokens)) ||
       rows.reduce((m, row) => Math.max(m, row.peakTokens), 0);
 
-    const summedActualUsd = rows.reduce((s, row) => s + row.actualUsd, 0);
-    const summedListUsd = rows.reduce((s, row) => s + row.listUsd, 0);
-    const totalUsd = summedActualUsd > 0 ? summedActualUsd : posNum(arc?.totalCostUsd ?? x.totalCostUsd);
-    const totalListUsd = summedListUsd > 0 ? summedListUsd : (posNum(arc?.totalListUsd ?? x.totalListUsd) || totalUsd);
+    const summedActualUsd = pricingHidden ? 0 : rows.reduce((s, row) => s + row.actualUsd, 0);
+    const summedListUsd = pricingHidden ? 0 : rows.reduce((s, row) => s + row.listUsd, 0);
+    const totalUsd = pricingHidden ? 0 : (summedActualUsd > 0 ? summedActualUsd : posNum(arc?.totalCostUsd ?? x.totalCostUsd));
+    const totalListUsd = pricingHidden ? 0 : (summedListUsd > 0 ? summedListUsd : (posNum(arc?.totalListUsd ?? x.totalListUsd) || totalUsd));
     const totalCny = totalUsd * fx;
     const totalListCny = totalListUsd * fx;
 
@@ -274,6 +362,7 @@
 
     return {
       isArchive: Boolean(arc),
+      pricingHidden,
       rows,
       namedCount: Math.trunc(posNum(arc?.modelTotalCount)) || namedRows.length,
       tb,
@@ -323,7 +412,7 @@
 
     const hasChars = totalChars > 0;
     const hasTokens = summary.totalTokens > 0;
-    const hasCost = summary.totalUsd > 0 || summary.totalListUsd > 0;
+    const hasCost = !summary.pricingHidden && (summary.totalUsd > 0 || summary.totalListUsd > 0);
     const hasCreatedExtra = summary.createdSessions > summary.textSessions;
     const showSessions = summary.createdSessions > 0 && (hasCreatedExtra || hasChars || hasTokens || hasCost);
 
@@ -364,6 +453,9 @@
       put('vol-cost-val', fmtUsd(displayUsd));
       const note = summary.totalUsd > 0 ? costBasisShort(summary) : '免费档 API 折算';
       put('vol-cost-sub', '约 ' + fmtCny(displayCny) + ' · ' + note);
+    } else {
+      put('vol-cost-val', '—');
+      put('vol-cost-sub', '');
     }
 
     strip.hidden = !(showSessions || hasChars || hasTokens || hasCost);
@@ -399,7 +491,7 @@
       ].filter(s => s.value > 0);
     } else {
       const toolsNote = emp.toolsCount ? emp.toolsCount + ' 款工具 ' : '';
-      put('token-mix-total', '基于 ' + toolsNote + tokens(emp.sampleTokens) + ' 实测样本拆分（LiteLLM 估值比例依据）');
+      put('token-mix-total', '基于 ' + toolsNote + tokens(emp.sampleTokens) + ' 实测样本拆分' + (summary.pricingHidden ? '' : '（LiteLLM 估值比例依据）'));
       totalBasis = posNum(emp.cacheRead) + posNum(emp.input) + posNum(emp.output) + posNum(emp.cacheWrite);
       const scale = summary.totalTokens || posNum(emp.sampleTokens);
       segments = [
@@ -445,6 +537,10 @@
       return;
     }
     wrap.hidden = false;
+    const hideCost = Boolean(summary.pricingHidden);
+    wrap.classList.toggle('is-pricing-hidden', hideCost);
+    const headCols = wrap.querySelectorAll('.model-board-head > span');
+    headCols.forEach((col, i) => { if (i >= 3) col.hidden = hideCost; });
     board.replaceChildren();
 
     const P = globalThis.WrappedPricing;
@@ -505,41 +601,47 @@
 
       // 4. LiteLLM Unit Price
       const cUnit = el('div', 'model-cell model-unit');
-      const unitText = row.isOther ? '混合汇总' : (P?.formatUnitPrice ? P.formatUnitPrice(row.rate) : (row.free ? '免费档' : '—'));
-      cUnit.append(el('span', 'cell-k', 'LiteLLM 单价'), el('span', 'cell-v', unitText));
-      if (row.isOther) {
-        cUnit.append(el('span', 'cell-sub', '多款长尾模型合计'));
-      } else if (row.free && !row.rate.inputPerM && !row.rate.outputPerM) {
-        cUnit.append(el('span', 'cell-sub', '官方免费额度'));
-      } else if (row.matched) {
-        const cacheHint = row.rate.cacheReadPerM > 0 ? ' · 缓 $' + trimRate(row.rate.cacheReadPerM) : '';
-        cUnit.append(el('span', 'cell-sub', (row.free ? '参考付费档' : '入/出 /1M') + cacheHint));
-      } else {
-        cUnit.append(el('span', 'cell-sub', '暂缺公开单价'));
+      cUnit.hidden = hideCost;
+      if (!hideCost) {
+        const unitText = row.isOther ? '混合汇总' : (P?.formatUnitPrice ? P.formatUnitPrice(row.rate) : (row.free ? '免费档' : '—'));
+        cUnit.append(el('span', 'cell-k', 'LiteLLM 单价'), el('span', 'cell-v', unitText));
+        if (row.isOther) {
+          cUnit.append(el('span', 'cell-sub', '多款长尾模型合计'));
+        } else if (row.free && !row.rate.inputPerM && !row.rate.outputPerM) {
+          cUnit.append(el('span', 'cell-sub', '官方免费额度'));
+        } else if (row.matched) {
+          const cacheHint = row.rate.cacheReadPerM > 0 ? ' · 缓 $' + trimRate(row.rate.cacheReadPerM) : '';
+          cUnit.append(el('span', 'cell-sub', (row.free ? '参考付费档' : '入/出 /1M') + cacheHint));
+        } else {
+          cUnit.append(el('span', 'cell-sub', '暂缺公开单价'));
+        }
       }
 
       // 5. Estimated Value
       const cCost = el('div', 'model-cell model-cost');
-      cCost.append(el('span', 'cell-k', '估算价值'));
-      if (row.free) {
-        cCost.append(el('strong', 'cell-v', '$0'));
-        cCost.append(el('span', 'cell-sub', row.listUsd > 0 ? '免费档 · 折算 ' + fmtUsd(row.listUsd) : '免费档 · 零 API 账单'));
-      } else if (row.tokens === 0) {
-        cCost.append(el('strong', 'cell-v', '—'));
-        cCost.append(el('span', 'cell-sub', '无 Token 用量'));
-      } else if (row.actualUsd > 0) {
-        cCost.append(el('strong', 'cell-v', fmtUsd(row.actualUsd)));
-        const basisNote = row.basis === 'estimated' ? ' · 估算' : '';
-        cCost.append(el('span', 'cell-sub', '约 ' + fmtCny(row.actualCny) + basisNote));
-        const bar = el('span', 'cell-bar cell-bar-cost');
-        bar.setAttribute('aria-hidden', 'true');
-        const fill = document.createElement('i');
-        fill.style.setProperty('--bar-width', (row.actualUsd / maxCost * 100).toFixed(2) + '%');
-        bar.append(fill);
-        cCost.append(bar);
-      } else {
-        cCost.append(el('strong', 'cell-v', '—'));
-        cCost.append(el('span', 'cell-sub', '未计入估值'));
+      cCost.hidden = hideCost;
+      if (!hideCost) {
+        cCost.append(el('span', 'cell-k', '估算价值'));
+        if (row.free) {
+          cCost.append(el('strong', 'cell-v', '$0'));
+          cCost.append(el('span', 'cell-sub', row.listUsd > 0 ? '免费档 · 折算 ' + fmtUsd(row.listUsd) : '免费档 · 零 API 账单'));
+        } else if (row.tokens === 0) {
+          cCost.append(el('strong', 'cell-v', '—'));
+          cCost.append(el('span', 'cell-sub', '无 Token 用量'));
+        } else if (row.actualUsd > 0) {
+          cCost.append(el('strong', 'cell-v', fmtUsd(row.actualUsd)));
+          const basisNote = row.basis === 'estimated' ? ' · 估算' : '';
+          cCost.append(el('span', 'cell-sub', '约 ' + fmtCny(row.actualCny) + basisNote));
+          const bar = el('span', 'cell-bar cell-bar-cost');
+          bar.setAttribute('aria-hidden', 'true');
+          const fill = document.createElement('i');
+          fill.style.setProperty('--bar-width', (row.actualUsd / maxCost * 100).toFixed(2) + '%');
+          bar.append(fill);
+          cCost.append(bar);
+        } else {
+          cCost.append(el('strong', 'cell-v', '—'));
+          cCost.append(el('span', 'cell-sub', '未计入估值'));
+        }
       }
 
       item.append(cId, cSess, cTok, cUnit, cCost);
@@ -578,9 +680,9 @@
       const leadSess = summary.leadBySessions;
       const leadTok = summary.leadByTokens;
 
-      put('model-label', summary.isArchive
-        ? 'MODELS, QUOTA & LITELLM VALUATION · 原档案全景'
-        : 'MODELS, QUOTA & LITELLM VALUATION · 本机实测');
+      put('model-label', summary.pricingHidden
+        ? (summary.isArchive ? 'MODELS & TOKEN QUOTA · 原档案全景' : 'MODELS & TOKEN QUOTA · 本机实测')
+        : (summary.isArchive ? 'MODELS, QUOTA & LITELLM VALUATION · 原档案全景' : 'MODELS, QUOTA & LITELLM VALUATION · 本机实测'));
 
       if (nModels > 1) {
         put('model-hero', '横跨 ' + fmt(nModels) + ' 款模型' + (summary.totalTokens > 0 ? '，共 ' + tokens(summary.totalTokens) + ' Token' : ''));
@@ -609,7 +711,7 @@
       put('model-copy', copyParts.length ? copyParts.join('；') + '。' : '');
 
       // Valuation callout
-      const showVal = summary.totalUsd > 0 || summary.totalListUsd > 0;
+      const showVal = !summary.pricingHidden && (summary.totalUsd > 0 || summary.totalListUsd > 0);
       hide('model-valuation', !showVal);
       if (showVal) {
         const usd = summary.totalUsd > 0 ? summary.totalUsd : summary.totalListUsd;
@@ -623,6 +725,10 @@
         if (summary.freeCount > 0) notes.push(fmt(summary.freeCount) + ' 款免费档未计入实付');
         if (summary.unpricedCount > 0) notes.push(fmt(summary.unpricedCount) + ' 款未收录单价');
         put('model-val-note', notes.join(' · '));
+      } else {
+        put('model-val-usd', '—');
+        put('model-val-cny', '');
+        put('model-val-note', '');
       }
 
       renderTokenMix(summary);
@@ -655,9 +761,13 @@
           b.cacheWrite > 0 ? 'Cache Write ' + (b.cacheWrite * 100).toFixed(2).replace(/\.00$/, '') + '%' : ''
         ].filter(Boolean);
         const blendText = blendParts.join(' / ');
+        if (!summary.pricingHidden) {
+          methodBody.append(
+            el('p', '', '单价来源：内嵌 ' + summary.pricingSource + ' 开源模型价格参考表（' + summary.pricingDate + '，汇率 1 USD = ' + summary.fx + ' CNY），全程离线计算，不发任何网络请求。'),
+            el('p', '', '计价方式：具备精确 input / cache_read / output / cache_write 拆分的模型按各档单价精确累加（标为实测）；仅有总 Token 数的记录按透明的编程智能体缓存比例（' + blendText + '）估算并明确标注「估算」；标记为免费档的模型实付记为 $0。')
+          );
+        }
         methodBody.append(
-          el('p', '', '单价来源：内嵌 ' + summary.pricingSource + ' 开源模型价格参考表（' + summary.pricingDate + '，汇率 1 USD = ' + summary.fx + ' CNY），全程离线计算，不发任何网络请求。'),
-          el('p', '', '计价方式：具备精确 input / cache_read / output / cache_write 拆分的模型按各档单价精确累加（标为实测）；仅有总 Token 数的记录按透明的编程智能体缓存比例（' + blendText + '）估算并明确标注「估算」；标记为免费档的模型实付记为 $0。'),
           el('p', '', '统计范围：总建会话统计完整日志中创建的全部会话（包含后台子代理、委派或工具会话）；其余章节的输入条数、词云与意图分析严格限定在去重过滤后的用户文字会话，二者分开披露。')
         );
       }
@@ -691,6 +801,21 @@
     }
   }
 
+  function scrubPersonaInput(r) {
+    if (!isPricingHidden(r)) return r;
+    const stripModels = list => Array.isArray(list) ? list.map(m => {
+      if (!m || typeof m !== 'object') return m;
+      const { costUsd, listUsd, usd, unitInPerM, unitOutPerM, unitCachePerM, unitCacheWritePerM, ...rest } = m;
+      return rest;
+    }) : list;
+    return {
+      ...r,
+      totalCostUsd: 0,
+      insights: r.insights ? { ...r.insights, totalCostUsd: 0, totalListUsd: 0, totalCostCny: 0, models: stripModels(r.insights.models) } : r.insights,
+      archive: r.archive ? { ...r.archive, totalCostUsd: 0, totalListUsd: 0, totalCostCny: 0, models: stripModels(r.archive.models) } : r.archive
+    };
+  }
+
   function persona(r) {
     const studio = get('persona-studio');
     if (!globalThis.WrappedPersona || !studio) {
@@ -698,7 +823,7 @@
       activePersona = null;
       return null;
     }
-    const data = WrappedPersona.build(r);
+    const data = WrappedPersona.build(scrubPersonaInput(r));
     activePersona = data;
     studio.hidden = false;
     put('persona-title', data.archetype.title);
@@ -789,7 +914,12 @@
   }
 
   function draw(r) {
+    const sameReport = Boolean(active && active.year === r.year && active.total === r.total);
     active = r;
+    if (!sameReport) {
+      activeVoiceKey = 'intents';
+      selectedTracePhrase = '';
+    }
     put('notes-title', r.archive ? '这半年的三个发现。' : '我的智能体读到了什么');
     hide('reading-notes', !r.notes?.length);
     get('observations')?.replaceChildren(...(r.notes || []).map(text => el('p', '', text)));
@@ -816,14 +946,32 @@
     const modelSummary = summarizeModels(r);
     volume(r, modelSummary);
     quote(r);
-    chart('intents');
+    chart(activeVoiceKey || 'intents');
     behavior(r);
     model(r, modelSummary);
+    const xrayOpts = r.sharePrefs ? { prefs: r.sharePrefs } : undefined;
+    globalThis.WrappedXRay?.mountWordXRay?.(r, xrayOpts);
+    globalThis.WrappedXRay?.mountPortfolio?.(r, xrayOpts);
     const personaData = persona(r);
     advice(r, personaData);
     privacy(personaData);
   }
 
+  const sigInit = get('signature');
+  if (sigInit) {
+    sigInit.addEventListener('click', () => {
+      const word = sigInit.dataset.traceWord;
+      if (word) triggerTrace(word, true);
+    });
+    sigInit.addEventListener('keydown', event => {
+      const word = sigInit.dataset.traceWord;
+      if (word && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        triggerTrace(word, true);
+      }
+    });
+  }
+  bindTraceButton(get('signature-trace'));
   for (const tab of document.querySelectorAll('[data-voice]')) tab.addEventListener('click', () => chart(tab.dataset.voice));
   for (const tab of document.querySelectorAll('[data-tone]')) tab.addEventListener('click', () => renderTone(tab.dataset.tone));
   get('all-models')?.addEventListener('click', () => {

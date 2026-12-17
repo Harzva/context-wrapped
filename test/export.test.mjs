@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {buildSite,reader} from '../bin/reader.mjs';
 import '../docs/pricing.js';
 import '../docs/persona.js';
+import '../docs/xray.js';
 import '../docs/example.js';
 import '../local/mp4.js';
 
@@ -15,8 +16,8 @@ test('the hosted site is reproducible and has no local generator or video assets
   const root = new URL('../docs/',import.meta.url);
   const files=readdirSync(root,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
   assert.deepEqual(files.map(d=>d.name).sort(),[
-    '.nojekyll','example.js','exhibit.js','index.html','index.html','persona.js','player.js',
-    'preview.jpg','pricing.js','reader.js','score.js','story.js','style.css','themes.js','chapters.js','viewer.js'
+    '.nojekyll','chapters.js','example.js','exhibit.js','index.html','index.html','persona.js','player.js',
+    'preview.jpg','pricing.js','reader.js','score.js','story.js','style.css','themes.js','viewer.js','xray.js'
   ].sort());
   for (const [path,landing] of [['index.html',true],['share/harzva/index.html',false]]) {
     const code=readFileSync(new URL(path,root),'utf8');
@@ -25,9 +26,12 @@ test('the hosted site is reproducible and has no local generator or video assets
     assert.match(code,/SKILL\.md/);
     assert.match(code,/pricing\.js/);
     assert.match(code,/persona\.js/);
+    assert.match(code,/xray\.js/);
     assert.doesNotMatch(code,/<input|<select|<video|<form|data-action=|\.mp4\b|(?:app|parser|film|encode|usage)\.js/i);
   }
-  for (const name of files.filter(d=>d.name.endsWith('.js')).map(d=>d.name)) {
+  const jsFiles = files.filter(d=>d.name.endsWith('.js')).map(d=>d.name);
+  assert.ok(jsFiles.includes('xray.js'));
+  for (const name of jsFiles) {
     assert.doesNotMatch(readFileSync(new URL(name,root),'utf8'), FORBIDDEN_NET_OR_STORAGE, `${name} must stay strictly offline`);
   }
 });
@@ -38,9 +42,10 @@ test('reader site builder supports custom host and subpath deployments', t => {
   const base = 'https://watchpaw.store/context-wrapped';
   buildSite({ baseUrl: base, outDir: dir });
   const files = readdirSync(dir,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
-  assert.equal(files.length, 16);
+  assert.equal(files.length, 17);
   assert.ok(files.some(d => d.name === 'pricing.js'));
   assert.ok(files.some(d => d.name === 'persona.js'));
+  assert.ok(files.some(d => d.name === 'xray.js'));
   const landing = readFileSync(join(dir,'index.html'),'utf8');
   const share = readFileSync(join(dir,'share/harzva/index.html'),'utf8');
   assert.match(landing,/<link rel="canonical" href="https:\/\/watchpaw\.store\/context-wrapped\/">/);
@@ -184,6 +189,130 @@ test('docs/example.js reconciles multi-model totals, session counts, input volum
   // Strict privacy scan on published example.js
   const rawExample = readFileSync(new URL('../docs/example.js', import.meta.url), 'utf8');
   assert.doesNotMatch(rawExample, /\/Users\/|\/Volumes\/|\/home\/|\bsk-[a-z0-9]{10,}|\bghp_[a-z0-9]{10,}/i);
+});
+
+test('docs/example.js reconciles portfolio deliverables, flagship projects, and wordTraces attributions', () => {
+  const r = globalThis.WrappedExample;
+  const X = globalThis.WrappedXRay;
+  const pf = r.portfolio;
+  const wt = r.insights.wordTraces;
+
+  assert.ok(pf && typeof pf === 'object');
+  assert.equal(pf.publicProjects, true);
+  assert.equal(pf.totalProjects, r.insights.projects);
+  assert.ok(pf.deliverables.websites > 0);
+  assert.ok(pf.deliverables.software > 0);
+  assert.ok(pf.deliverables.agentTools > 0);
+  assert.ok(pf.deliverables.mediaResearch > 0);
+
+  // Reconcile 8 portfolio directions 1:1 against insights.radar
+  const radarMap = new Map(r.insights.radar.map(d => [d.name, d.count]));
+  assert.equal(pf.directions.length, radarMap.size);
+  for (const dir of pf.directions) {
+    assert.ok(radarMap.has(dir.name), `unknown portfolio direction ${dir.name}`);
+    assert.equal(dir.inputs, radarMap.get(dir.name), `direction inputs mismatch for ${dir.name}`);
+    assert.ok(dir.projects > 0 && dir.sessions > 0 && dir.sessions <= dir.inputs);
+  }
+
+  // Reconcile curated flagship projects
+  const validCategories = new Set(['website', 'software', 'agent-tool', 'media-research']);
+  const validTools = new Set(r.tools.map(t => t.name));
+  const seenIds = new Set();
+  const flagshipNames = new Set();
+  assert.ok(Array.isArray(pf.projects) && pf.projects.length >= 10);
+  let flagshipInputs = 0;
+  let flagshipSessions = 0;
+  for (const p of pf.projects) {
+    assert.ok(p.id && !seenIds.has(p.id), `duplicate or missing project id: ${p.id}`);
+    seenIds.add(p.id);
+    assert.ok(p.name && p.summary && p.deliverableType);
+    flagshipNames.add(p.name);
+    assert.ok(validCategories.has(p.category), `invalid project category ${p.category}`);
+    assert.ok(radarMap.has(p.direction), `invalid project direction ${p.direction}`);
+    assert.ok(p.sessions > 0 && p.inputs > 0 && p.sessions <= p.inputs);
+    flagshipInputs += p.inputs;
+    flagshipSessions += p.sessions;
+    assert.ok(Array.isArray(p.artifacts) && p.artifacts.length >= 1);
+    assert.ok(Array.isArray(p.tools) && p.tools.length >= 1);
+    let toolSum = 0;
+    for (const t of p.tools) {
+      assert.ok(validTools.has(t.name), `unknown tool ${t.name} on project ${p.name}`);
+      assert.ok(t.count > 0);
+      toolSum += t.count;
+    }
+    assert.ok(toolSum <= p.inputs, `tool counts exceed inputs on ${p.name}`);
+    assert.ok(Array.isArray(p.models));
+    for (const m of p.models) {
+      assert.ok(m.name && m.count > 0 && m.count <= p.inputs);
+    }
+    if (p.url !== null) {
+      assert.equal(typeof p.url, 'string');
+      assert.match(p.url, /^https:\/\/[^\s"'<>`\\]+$/);
+      assert.ok(X.safeHttps(p.url), `project url failed safeHttps: ${p.url}`);
+    }
+  }
+  assert.ok(flagshipInputs <= r.total);
+  assert.ok(flagshipSessions <= r.sessions);
+
+  // Reconcile wordTraces: signature + all 6 top phrases + top 30 wordCloud keywords
+  assert.ok(wt && typeof wt === 'object');
+  const sig = r.signature;
+  assert.ok(wt[sig.phrase], 'signature phrase must exist in wordTraces');
+  assert.equal(wt[sig.phrase].count, sig.count);
+  assert.equal(wt[sig.phrase].sessions, sig.sessions);
+
+  assert.equal(r.insights.phrases.length, 6);
+  for (const p of r.insights.phrases) {
+    assert.ok(wt[p.name], `phrase ${p.name} missing from wordTraces`);
+    assert.equal(wt[p.name].count, p.count, `phrase count mismatch for ${p.name}`);
+  }
+  for (const w of r.insights.wordCloud.slice(0, 30)) {
+    assert.ok(wt[w.name], `top keyword ${w.name} missing from wordTraces`);
+    assert.equal(wt[w.name].count, w.count, `keyword count mismatch for ${w.name}`);
+  }
+
+  const validIntents = new Set(r.insights.intents.map(i => i.name));
+  const allowedTraceProjects = new Set([...flagshipNames, '其他工程']);
+  for (const [word, t] of Object.entries(wt)) {
+    assert.ok(t.count > 0 && t.sessions > 0 && t.sessions <= t.count, `invalid counts on trace ${word}`);
+    assert.ok(t.followPct >= 0 && t.followPct <= 100);
+    assert.ok(t.nightPct >= 0 && t.nightPct <= 100);
+    assert.ok(t.modelMatchedSessions >= 0 && t.modelMatchedSessions <= t.sessions);
+    assert.ok(t.topIntent === null || validIntents.has(t.topIntent), `invalid topIntent ${t.topIntent} on ${word}`);
+
+    assert.ok(Array.isArray(t.tools) && t.tools.length >= 1 && t.tools.length <= 5);
+    let tSum = 0;
+    for (const item of t.tools) {
+      assert.ok(validTools.has(item.name), `invalid trace tool ${item.name} on ${word}`);
+      assert.ok(item.count > 0);
+      tSum += item.count;
+    }
+    assert.ok(tSum <= t.count, `trace tool sum exceeds count on ${word}`);
+
+    assert.ok(Array.isArray(t.models) && t.models.length >= 1 && t.models.length <= 5);
+    for (const item of t.models) {
+      assert.ok(item.name && item.count > 0 && item.count <= t.count);
+    }
+
+    assert.ok(Array.isArray(t.projects) && t.projects.length >= 1 && t.projects.length <= 5);
+    let pSum = 0;
+    for (const item of t.projects) {
+      assert.ok(allowedTraceProjects.has(item.name), `unrecognized trace project ${item.name} on ${word}`);
+      assert.ok(item.direction && item.count > 0);
+      pSum += item.count;
+    }
+    assert.ok(pSum <= t.count, `trace project sum exceeds count on ${word}`);
+
+    assert.ok(Array.isArray(t.domains) && t.domains.length >= 1 && t.domains.length <= 4);
+    for (const item of t.domains) {
+      assert.ok(radarMap.has(item.name), `invalid trace domain ${item.name} on ${word}`);
+      assert.ok(item.count > 0 && item.count <= t.count);
+    }
+  }
+
+  // Zero private paths or local IPs anywhere in portfolio / wordTraces
+  const combined = JSON.stringify({ portfolio: pf, wordTraces: wt });
+  assert.doesNotMatch(combined, /\/Users\/|\/Volumes\/|\/home\/|192\.168\.|127\.0\.0\.1|\bsk-[a-z0-9]{10,}/i);
 });
 
 test('MP4 rejects missing or reordered video and missing audio', () => {

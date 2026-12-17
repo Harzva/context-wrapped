@@ -104,6 +104,113 @@
     'Recipe'
   ).split(' ');
   const ids = new Map(lexicon.map((s,i)=>[s.toLowerCase(),i]));
+  const kwSet = list => new Set(list.map(w => ids.get(w.toLowerCase())).filter(i => i !== undefined));
+  const WEB_KW = kwSet(['html','css','svg','canvas','react','vue','tailwind','web','dom','页面','首页','总览页','详情页','设置页','响应式','工作台','年报']);
+  const SOFTWARE_KW = kwSet(['electron','tauri','swiftui','swift','kotlin','android','ios','macos','桌面端','移动端','客户端','真机','真机测试']);
+  const MOBILE_KW = kwSet(['swift','kotlin','android','ios','移动端','真机','真机测试']);
+  const DESKTOP_KW = kwSet(['electron','tauri','swiftui','macos','桌面端','客户端']);
+  const AGENT_KW = kwSet(['agent','agents','bot','openbot','opencode','zcode','hermes','workbuddy','codebuddy','mcp','skill','skills','subagent','cli','sdk','智能体','多智能体','插件','扩展','技能','脚本','自动化','工作流','网关','路由']);
+  const MEDIA_KW = kwSet(['video','audio','music','ffmpeg','remotion','视频','音频','配音','字幕','双语字幕','剪辑','渲染','特效','封面','海报','视频剪辑']);
+  const RESEARCH_KW = kwSet(['research','paper','论文','实验','研究','微调','知识库','报告']);
+
+  const LOCAL_PROJECTS_KEY = Symbol.for('WrappedInsights.localProjects');
+  const PROJECT_ALLOW_RE = /^[A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff._ -]{0,31}$/;
+  const PROJECT_SECRET_RE = /(?:^|[_ .-])(?:sk|pk|rk|wk|gh[pousr]|glpat|xox[baprs]|hf|npm|pypi)[_-][a-z0-9_-]{8,}|(?:^|[_ .-])(?:github_pat_[a-z0-9_]{8,}|AIza[0-9A-Za-z_-]{12,}|AKIA[0-9A-Z]{12,})|(?:^|[_ .-])(?:bearer|apikey|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|secret[_-]?key|password|passwd|credential)|(?:密钥|秘钥|密码|令牌|口令|凭据|验证码)/i;
+  const PROJECT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}(?:-[0-9a-f]{4}(?:-[0-9a-f]{12})?)?$/i;
+  const PROJECT_HEX_RE = /^[0-9a-f]{16,}$/i;
+  const PROJECT_NUM_DATE_RE = /^\d+(?:[-_.]\d+)*$/;
+  const PROJECT_SENSITIVE_EXT_RE = /\.(?:env|pem|key|p12|pfx|crt|cer|jks|kdbx|secret|jsonl|ndjson|json|log|sqlite|db)$/i;
+  const PROJECT_ROOT_HOME_OR_VOL_RE = /^(?:[a-z]:)?\/(?:users|home|volumes|mnt|media)\/[^/]+$/i;
+  const PROJECT_ENCODED_PATH_RE = /^(?:proj[_-])?(?:[a-z][-_])?(?:users|home|volumes|mnt|media|private[-_]var|var[-_]folders|library[-_]caches|library[-_]application)[-_]/i;
+  const GENERIC_DIRS = new Set([
+    'home', 'users', 'user', 'mac', 'root', 'admin', 'administrator',
+    'desktop', 'downloads', 'download', 'tmp', 'temp', 'documents', 'document',
+    'src', 'source', 'app', 'apps', 'applications', 'volumes',
+    'var', 'etc', 'usr', 'opt', 'bin', 'lib', 'library', 'system', 'mnt', 'media',
+    'workspace', 'workspaces', 'work', 'projects', 'project', 'repos', 'repo',
+    'builds', 'build', 'dist', 'out', 'output', 'public', 'default', 'unknown',
+    'none', 'null', 'undefined', 'untitled', 'new folder', 'unassigned', 'unattributed',
+    '桌面', '下载', '文稿', '文档', '新建文件夹', '未归属工程', '未归属', '其他工程', '未命名', '未命名项目', '未命名工程'
+  ]);
+  function sanitizeProject(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 512) return '';
+    if (/[\u0000-\u001f\u007f<>]/.test(trimmed) || trimmed.includes('://')) return '';
+    const normalized = trimmed.replaceAll('\\', '/').replace(/\/+$/, '');
+    if (!normalized || PROJECT_ROOT_HOME_OR_VOL_RE.test(normalized)) return '';
+    const base = (normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized).trim();
+    if (!base || base.includes('..') || base.endsWith('.')) return '';
+    if (!PROJECT_ALLOW_RE.test(base)) return '';
+    if (GENERIC_DIRS.has(base.toLowerCase())) return '';
+    if (PROJECT_ENCODED_PATH_RE.test(base)) return '';
+    if (PROJECT_SENSITIVE_EXT_RE.test(base)) return '';
+    if (PROJECT_UUID_RE.test(base) || PROJECT_HEX_RE.test(base) || PROJECT_NUM_DATE_RE.test(base)) return '';
+    if (/\d{10,}/.test(base) || PROJECT_SECRET_RE.test(base)) return '';
+    return base;
+  }
+  const PROJECT_DIR_PATTERNS = [
+    [2, /(?:^|[-_. ])(?:web|site|website|homepage|landing|portal|blog|pages|frontend|dashboard|wrapped|gallery|showcase|store|shop|online|ui|ux|design|css|html|theme)(?:$|[-_. ])|网站|官网|网页|界面|设计|画廊|年报/i],
+    [4, /(?:^|[-_. ])(?:ios|iphone|ipad|android|apk|mobile|watch|watchpaw|harmony|miniprogram|flutter|swift|wemika)(?:$|[-_. ])|手机|安卓|苹果|鸿蒙|移动|小程序|手表/i],
+    [1, /(?:^|[-_. ])(?:desktop|macos|mac|electron|tauri|menubar|tray|dock|edgedeck|client|bridge|wechatbridge)(?:$|[-_. ])|桌面|客户端/i],
+    [6, /(?:^|[-_. ])(?:video|audio|music|voice|tts|asr|media|wemedia|film|movie|remotion|render|podcast|chladni|squishy|subtitle|bilibili|youtube|xhs|xiaohongshu)(?:$|[-_. ])|视频|音频|配音|音色|影音|剪辑|自媒体|字幕/i],
+    [5, /(?:^|[-_. ])(?:paper|research|arxiv|eval|benchmark|dataset|train|colab|experiment|model|models|vision|ocr|yolo|rag|llm|rl|sft)(?:$|[-_. ])|论文|科研|实验|评测|基准|数据集|模型/i],
+    [3, /(?:^|[-_. ])(?:api|server|backend|cloud|db|sql|postgres|redis|docker|nginx|proxy|relay|sync|nas|gateway|auth|ecs|vps|worker)(?:$|[-_. ])|后端|服务端|云端|服务器|数据库|代理|接口/i],
+    [0, /(?:^|[-_. ])(?:bot|openbot|botstudio|agent|agents|multi-?agent|mcp|skill|skills|claw|swarm|codex|claude|kimi|gemini|grok|prompt|context|hub|studio)(?:$|[-_. ])|智能体|机器人|协作|协同|上下文|提示词|工作台/i],
+    [7, /(?:^|[-_. ])(?:cli|sdk|tool|tools|script|scripts|auto|autoloop|workflow|plugin|ext|extension|test|qa|ci|lint|audit|ops|cron|rpa)(?:$|[-_. ])|工具|脚本|自动化|工作流|插件|测试|验收/i]
+  ];
+  const DELIV_NAME_RE = {
+    website: /(?:^|[-_. ])(?:web|site|website|homepage|landing|portal|blog|pages|frontend|dashboard|wrapped|gallery|showcase|store|shop|online|html)(?:$|[-_. ])|网站|官网|网页|首页|画廊|年报/i,
+    software: /(?:^|[-_. ])(?:desktop|macos|ios|iphone|ipad|android|apk|mobile|electron|tauri|swift|flutter|harmony|miniprogram|client|dock|edgedeck|watchpaw|wechat|bridge|wemika)(?:$|[-_. ])|桌面|客户端|手机|安卓|苹果|小程序|软件/i,
+    mobile: /(?:^|[-_. ])(?:ios|iphone|ipad|android|apk|mobile|watch|watchpaw|harmony|miniprogram|flutter|wemika)(?:$|[-_. ])|手机|安卓|苹果|鸿蒙|移动|小程序/i,
+    desktop: /(?:^|[-_. ])(?:desktop|macos|electron|tauri|menubar|tray|dock|edgedeck|client|bridge)(?:$|[-_. ])|桌面|客户端/i,
+    agentTool: /(?:^|[-_. ])(?:bot|openbot|botstudio|agent|agents|multi-?agent|mcp|skill|skills|cli|sdk|plugin|tool|tools|script|scripts|auto|autoloop|workflow|swarm|router|gateway|proxy|relay|codex|claude|kimi|subagent)(?:$|[-_. ])|智能体|机器人|技能|插件|脚本|工具|自动化|工作流/i,
+    media: /(?:^|[-_. ])(?:video|audio|music|voice|tts|asr|media|wemedia|film|movie|remotion|render|podcast|subtitle|bilibili|youtube|xhs|xiaohongshu)(?:$|[-_. ])|视频|音频|配音|影音|自媒体/i,
+    research: /(?:^|[-_. ])(?:paper|research|arxiv|eval|benchmark|dataset|train|colab|experiment|vision|ocr|yolo|rag)(?:$|[-_. ])|论文|科研|实验|评测|学术/i
+  };
+  function topMap(map, limit) {
+    return [...map.entries()]
+      .filter(([, count]) => count > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, limit)
+      .map(([name, count]) => ({ name, count }));
+  }
+  function classifyProject(bucket) {
+    let dirIdx = -1, bestDom = 0;
+    for (let i = 0; i < bucket.domains.length; i++) {
+      if (bucket.domains[i] > bestDom) { bestDom = bucket.domains[i]; dirIdx = i; }
+    }
+    if (dirIdx < 0 && bucket.name) {
+      for (const [idx, re] of PROJECT_DIR_PATTERNS) {
+        if (re.test(bucket.name)) { dirIdx = idx; break; }
+      }
+    }
+    if (dirIdx < 0) dirIdx = 0;
+    const d = bucket.domains, kw = bucket.kw, n = bucket.name || '';
+    const scores = {
+      website: (n && DELIV_NAME_RE.website.test(n) ? 4 : 0) + d[2] * 2 + d[3] * 0.5 + kw.web * 1.5,
+      software: (n && DELIV_NAME_RE.software.test(n) ? 4 : 0) + d[1] * 2 + d[4] * 2.5 + kw.software * 1.5,
+      'agent-tool': (n && DELIV_NAME_RE.agentTool.test(n) ? 4 : 0) + d[0] * 1.5 + d[7] * 1.5 + kw.agent * 1.2,
+      'media-research': (n && (DELIV_NAME_RE.media.test(n) || DELIV_NAME_RE.research.test(n)) ? 4 : 0) + d[6] * 2.5 + d[5] * 2 + (kw.media + kw.research) * 1.5
+    };
+    let category = 'agent-tool', bestScore = 0;
+    for (const cat of ['software', 'website', 'media-research', 'agent-tool']) {
+      if (scores[cat] > bestScore) { bestScore = scores[cat]; category = cat; }
+    }
+    let deliverableType = '智能体与 CLI';
+    if (category === 'website') {
+      deliverableType = 'Web 站点';
+    } else if (category === 'software') {
+      const mob = (n && DELIV_NAME_RE.mobile.test(n) ? 3 : 0) + d[4] * 2 + kw.mobile;
+      const desk = (n && DELIV_NAME_RE.desktop.test(n) ? 3 : 0) + d[1] * 2 + kw.desktop;
+      deliverableType = mob > desk ? '移动应用' : desk > 0 ? '桌面软件' : '桌面与移动软件';
+    } else if (category === 'media-research') {
+      const med = (n && DELIV_NAME_RE.media.test(n) ? 3 : 0) + d[6] * 2 + kw.media;
+      const res = (n && DELIV_NAME_RE.research.test(n) ? 3 : 0) + d[5] * 2 + kw.research;
+      deliverableType = med >= res && med > 0 ? '影音与内容' : res > 0 ? '科研与评测' : '影音与研究';
+    }
+    return { dirIdx, direction: domains[dirIdx][0], category, deliverableType };
+  }
   const keys = [...ids.keys()].sort((a,b)=>b.length-a.length);
   const matcher = new RegExp(keys.filter(s=>/[^a-z0-9]/.test(s)).join('|') +
     '|\\b(?:'+keys.filter(s=>/^[a-z0-9]+$/.test(s)).join('|')+')\\b','gi');
@@ -249,6 +356,9 @@
     };
   }
   function summarize(r, events, meta) {
+    const includeProjects = Boolean(meta?.includeProjects);
+    const rawSig = meta?.signature?.phrase ?? r?.signature?.phrase;
+    const targetSignature = typeof rawSig === 'string' ? rawSig.trim() : '';
     const task = blank(intents), opening = blank(intents), later = blank(intents);
     const subject = blank(topics), words = blank(phrases);
     const frequencies = blank(lexicon), axes = blank(domains);
@@ -259,22 +369,37 @@
     let short = 0, nudges = 0, tagged = 0, classified = 0, follow = 0, first = 0;
     let totalChars = 0, totalWords = 0, maxLength = 0;
     const repeated = new Map();
+    const eventRows = [];
+    const classifiedRows = [];
     // Date order is significant for first requests, even for reverse-order archives.
     for (const e of events.slice().sort((a,b)=>a.ts-b.ts)) {
       if (!sessions.has(e.session)) {
         sessions.set(e.session, {
           n: 0, days: new Set(), models: 0, tokens: 0,
           inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
-          hasSplit: false, byModel: new Map()
+          hasSplit: false, byModel: new Map(),
+          domainCounts: blank(domains), projectKey: '', projectName: ''
         });
       }
       const s = sessions.get(e.session), data = e.signs;
       const date = new Date(e.ts), month = perMonth[date.getMonth()];
+      const normTool = tools.includes(e.tool) ? e.tool : 'Other';
       month.tools.set(e.tool, (month.tools.get(e.tool) || 0) + 1);
       s.days.add(date.getMonth()*32+date.getDate());
       s.n++;
+      let safeName = '', projKey = '';
       if (data) {
+        if (data.projectName) safeName = sanitizeProject(data.projectName);
         if (data.project) projects.add(data.project);
+        else if (safeName) projects.add('n:' + safeName.toLowerCase());
+        if (safeName) projKey = 'n:' + safeName.toLowerCase();
+        else if (data.project) projKey = 'id:' + data.project;
+        if (projKey && !s.projectKey) {
+          s.projectKey = projKey;
+          s.projectName = safeName;
+        } else if (safeName && s.projectKey === projKey && !s.projectName) {
+          s.projectName = safeName;
+        }
         if (data.agent) agents.add(data.agent);
         if (Number.isInteger(data.length) && data.length > 0) {
           lengths.push(data.length);
@@ -283,8 +408,10 @@
         }
         if (Number.isInteger(data.words) && data.words > 0) totalWords += data.words;
       }
+      let isClassified = false;
       // Repeated long templates count as activity but get one topical vote.
       if (data && !templates.has(data.template)) {
+        isClassified = true;
         if (data.template) templates.add(data.template);
         classified++;
         if (data.length <= 120) short++;
@@ -296,6 +423,7 @@
         }
         for (const id of data.keywords || []) frequencies[id]++;
         update(axes,data.domains);
+        update(s.domainCounts,data.domains);
         update(task,data.i);
         update(subject,data.t);
         update(words,data.p);
@@ -303,7 +431,29 @@
         if (s.n === 1) { first++; update(opening,data.i); }
         else { follow++; update(later,data.i); }
         if (data.repeat) repeated.set(data.repeat, 1 + (repeated.get(data.repeat) || 0));
+        const h = date.getHours();
+        classifiedRows.push({
+          session: e.session,
+          tool: normTool,
+          isFollow: s.n > 1,
+          isNight: h === 23 || h < 5,
+          i: data.i || 0,
+          domains: data.domains || 0,
+          p: data.p || 0,
+          keywords: data.keywords || [],
+          projKey,
+          isSig: Boolean(targetSignature && data.quote === targetSignature)
+        });
       }
+      eventRows.push({
+        session: e.session,
+        tool: normTool,
+        projKey,
+        safeName,
+        classified: isClassified,
+        domains: isClassified ? (data.domains || 0) : 0,
+        keywords: isClassified ? (data.keywords || []) : []
+      });
       const u = e.usage;
       if (u && typeof u === 'object') {
         s.models |= u.models || 0;
@@ -366,12 +516,19 @@
       return m;
     }
     for (const s of sessions.values()) {
+      s.modelNames = [];
+      let topDom = -1, topDomVal = 0;
+      for (let i = 0; i < s.domainCounts.length; i++) {
+        if (s.domainCounts[i] > topDomVal) { topDomVal = s.domainCounts[i]; topDom = i; }
+      }
+      s.topDomainIdx = topDom;
       if (s.n > 20) deepInputs += s.n;
       if (s.days.size > 1) multiDay++;
       if (s.byModel.size > 0) {
         modelSessions++;
         const seenFamilies = new Set();
         for (const bm of s.byModel.values()) {
+          s.modelNames.push(bm.name);
           const m = ensureModel(bm.name, bm.family);
           m.count++;
           m.tokens += bm.tokens;
@@ -388,6 +545,7 @@
         for (let i = 0; i < models.length; i++) {
           if (s.models & (1 << i)) {
             const fam = models[i][0];
+            s.modelNames.push(fam);
             addFamilySession(fam);
             const m = ensureModel(fam, fam);
             m.count++;
@@ -450,9 +608,209 @@
       Number.isSafeInteger(meta?.createdSessions) ? meta.createdSessions : (Number.isSafeInteger(r.createdSessions) ? r.createdSessions : r.sessions)
     );
     const delegatedSessions = Number.isSafeInteger(meta?.delegatedSessions) && meta.delegatedSessions > 0 ? meta.delegatedSessions : 0;
-    return {
-      wordCloud:cloud(frequencies), radar:domains.map(([name],i)=>({name,count:axes[i]})),
-      intents:rank(intents,task), topics:rank(topics,subject), phrases:rank(phrases,words,2).slice(0,6),
+
+    // Build project buckets & portfolio summary (sanitized names gated behind includeProjects).
+    const projBuckets = new Map();
+    for (const ev of eventRows) {
+      const s = sessions.get(ev.session);
+      const pKey = ev.projKey || s?.projectKey || '';
+      if (!pKey) continue;
+      let b = projBuckets.get(pKey);
+      if (!b) {
+        b = {
+          key: pKey,
+          name: ev.safeName || (s?.projectKey === pKey ? s.projectName : '') || '',
+          inputs: 0,
+          sessions: new Set(),
+          tools: new Map(),
+          models: new Map(),
+          domains: blank(domains),
+          kw: { web: 0, software: 0, mobile: 0, desktop: 0, agent: 0, media: 0, research: 0 }
+        };
+        projBuckets.set(pKey, b);
+      } else if (!b.name && ev.safeName) {
+        b.name = ev.safeName;
+      }
+      b.inputs++;
+      b.sessions.add(ev.session);
+      b.tools.set(ev.tool, (b.tools.get(ev.tool) || 0) + 1);
+      for (const mName of s?.modelNames || []) {
+        b.models.set(mName, (b.models.get(mName) || 0) + 1);
+      }
+      if (ev.classified) {
+        update(b.domains, ev.domains);
+        for (const kId of ev.keywords) {
+          if (WEB_KW.has(kId)) b.kw.web++;
+          if (SOFTWARE_KW.has(kId)) b.kw.software++;
+          if (MOBILE_KW.has(kId)) b.kw.mobile++;
+          if (DESKTOP_KW.has(kId)) b.kw.desktop++;
+          if (AGENT_KW.has(kId)) b.kw.agent++;
+          if (MEDIA_KW.has(kId)) b.kw.media++;
+          if (RESEARCH_KW.has(kId)) b.kw.research++;
+        }
+      }
+    }
+    const deliverables = { websites: 0, software: 0, agentTools: 0, mediaResearch: 0 };
+    const dirAgg = domains.map(([name]) => ({ name, projects: 0, inputs: 0, sessions: new Set() }));
+    for (const b of projBuckets.values()) {
+      const cls = classifyProject(b);
+      b.dirIdx = cls.dirIdx;
+      b.direction = cls.direction;
+      b.category = cls.category;
+      b.deliverableType = cls.deliverableType;
+      if (cls.category === 'website') deliverables.websites++;
+      else if (cls.category === 'software') deliverables.software++;
+      else if (cls.category === 'media-research') deliverables.mediaResearch++;
+      else deliverables.agentTools++;
+      dirAgg[cls.dirIdx].projects++;
+      dirAgg[cls.dirIdx].inputs += b.inputs;
+      for (const sid of b.sessions) dirAgg[cls.dirIdx].sessions.add(sid);
+    }
+    for (const ev of eventRows) {
+      const s = sessions.get(ev.session);
+      if (ev.projKey || s?.projectKey) continue;
+      if (ev.classified && ev.domains) {
+        for (let i = 0; i < domains.length; i++) {
+          if (ev.domains & (1 << i)) {
+            dirAgg[i].inputs++;
+            dirAgg[i].sessions.add(ev.session);
+          }
+        }
+      }
+    }
+    const directions = dirAgg
+      .map(d => ({ name: d.name, projects: d.projects, inputs: d.inputs, sessions: d.sessions.size }))
+      .sort((a, b) => b.projects - a.projects || b.inputs - a.inputs || b.sessions - a.sessions);
+    const usedIds = new Set();
+    const allSanitizedProjects = [...projBuckets.values()]
+      .filter(b => b.name)
+      .sort((a, b) => b.inputs - a.inputs || b.sessions.size - a.sessions.size || a.name.localeCompare(b.name))
+      .slice(0, 16)
+      .map((b, idx) => {
+        const base = b.name.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-').replace(/^-+|-+$/g, '') || ('project-' + (idx + 1));
+        let pid = base, n = 2;
+        while (usedIds.has(pid)) pid = base + '-' + (n++);
+        usedIds.add(pid);
+        return {
+          id: pid,
+          name: b.name,
+          category: b.category,
+          deliverableType: b.deliverableType,
+          direction: b.direction,
+          sessions: b.sessions.size,
+          inputs: b.inputs,
+          tools: topMap(b.tools, 5),
+          models: topMap(b.models, 5)
+        };
+      });
+
+    // Build wordTraces for top phrases (up to 6), explicit signature (if present), and top 30 wordCloud terms.
+    const wordCloudList = cloud(frequencies);
+    const topPhrases = rank(phrases, words, 2).slice(0, 6);
+    const phraseNameToBit = new Map(phrases.map(([name], i) => [name, i]));
+    const phraseTargets = topPhrases.map(p => [phraseNameToBit.get(p.name), p.name]).filter(([bit]) => bit !== undefined);
+    const kwTargets = new Map();
+    for (const w of wordCloudList.slice(0, 30)) {
+      const kIdx = ids.get(w.name.toLowerCase());
+      if (kIdx !== undefined) kwTargets.set(kIdx, w.name);
+    }
+    const traceOrder = [];
+    const traceMap = new Map();
+    function ensureTrace(word) {
+      let acc = traceMap.get(word);
+      if (!acc) {
+        acc = {
+          count: 0, sessions: new Set(), follow: 0, night: 0,
+          intents: blank(intents), domains: blank(domains),
+          tools: new Map(), models: new Map(), modelSessions: new Set(),
+          projects: new Map(), projectDirs: new Map()
+        };
+        traceMap.set(word, acc);
+        traceOrder.push(word);
+      }
+      return acc;
+    }
+    if (targetSignature) ensureTrace(targetSignature);
+    for (const p of topPhrases) ensureTrace(p.name);
+    for (const w of wordCloudList.slice(0, 30)) ensureTrace(w.name);
+    function recordTrace(word, ev, s, bucket) {
+      const acc = traceMap.get(word);
+      if (!acc) return;
+      acc.count++;
+      acc.sessions.add(ev.session);
+      if (ev.isFollow) acc.follow++;
+      if (ev.isNight) acc.night++;
+      update(acc.intents, ev.i);
+      acc.tools.set(ev.tool, (acc.tools.get(ev.tool) || 0) + 1);
+      if (s?.modelNames?.length) {
+        acc.modelSessions.add(ev.session);
+        for (const mName of s.modelNames) acc.models.set(mName, (acc.models.get(mName) || 0) + 1);
+      }
+      if (bucket && bucket.name) {
+        acc.projects.set(bucket.name, (acc.projects.get(bucket.name) || 0) + 1);
+        acc.projectDirs.set(bucket.name, bucket.direction);
+      }
+      if (ev.domains) update(acc.domains, ev.domains);
+      else if (s && s.topDomainIdx >= 0) acc.domains[s.topDomainIdx]++;
+      else if (bucket && bucket.dirIdx >= 0) acc.domains[bucket.dirIdx]++;
+    }
+    for (const ev of classifiedRows) {
+      const s = sessions.get(ev.session);
+      const pKey = ev.projKey || s?.projectKey || '';
+      const bucket = pKey ? projBuckets.get(pKey) : null;
+      if (ev.isSig && targetSignature) recordTrace(targetSignature, ev, s, bucket);
+      if (ev.p && phraseTargets.length) {
+        for (const [bit, name] of phraseTargets) {
+          if (ev.p & (1 << bit)) recordTrace(name, ev, s, bucket);
+        }
+      }
+      if (ev.keywords.length && kwTargets.size) {
+        for (const kIdx of ev.keywords) {
+          const name = kwTargets.get(kIdx);
+          if (name) recordTrace(name, ev, s, bucket);
+        }
+      }
+    }
+    const wordTraces = {};
+    const wordTraceProjects = {};
+    for (const word of traceOrder) {
+      const acc = traceMap.get(word);
+      if (!acc || !acc.count) continue;
+      const projList = [...acc.projects.entries()]
+        .filter(([, count]) => count > 0)
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 5)
+        .map(([name, count]) => ({ name, direction: acc.projectDirs.get(name) || domains[0][0], count }));
+      if (projList.length > 0) wordTraceProjects[word] = projList;
+      wordTraces[word] = {
+        count: acc.count,
+        sessions: acc.sessions.size,
+        followPct: Math.round(acc.follow * 100 / acc.count),
+        nightPct: Math.round(acc.night * 100 / acc.count),
+        topIntent: rank(intents, acc.intents, 1)[0]?.name || null,
+        modelMatchedSessions: acc.modelSessions.size,
+        tools: topMap(acc.tools, 5),
+        models: topMap(acc.models, 5),
+        projects: includeProjects ? projList.map(p => ({ ...p })) : [],
+        domains: rank(domains, acc.domains, 1).slice(0, 4)
+      };
+    }
+
+    const portfolio = {
+      totalProjects: projects.size,
+      directions,
+      deliverables,
+      projects: includeProjects ? allSanitizedProjects.map(p => ({
+        ...p,
+        tools: p.tools.map(x => ({ ...x })),
+        models: p.models.map(x => ({ ...x }))
+      })) : [],
+      publicProjects: Boolean(includeProjects)
+    };
+
+    const result = {
+      wordCloud:wordCloudList, radar:domains.map(([name],i)=>({name,count:axes[i]})),
+      intents:rank(intents,task), topics:rank(topics,subject), phrases:topPhrases,
       classified, tagged, short, nudges, first, follow, shift, opening:rank(intents,opening)[0] || null, next:rank(intents,later)[0] || null,
       deepInputs, multiDay, median:median(sizes), medianLength:median(lengths), repeat:repeat >= 2 ? repeat : 0,
       totalChars, totalWords, avgLength: lengths.length ? Math.round((totalChars / lengths.length) * 100) / 100 : 0, maxLength,
@@ -464,11 +822,24 @@
       tokenBreakdown:{ input:totalInput, output:totalOutput, cacheRead:totalCacheRead, cacheWrite:totalCacheWrite, total:tokens },
       totalCostUsd:roundUsd(totalCostRaw), totalListUsd:roundUsd(totalListRaw),
       pricingSource:globalThis.WrappedPricing?.source || 'LiteLLM',
+      portfolio,
+      wordTraces,
       months:perMonth.map(m=>({
         intent:rank(intents,m.tasks)[0] || null,
         tool:[...m.tools].filter(([name])=>tools.includes(name)).sort((a,b)=>b[1]-a[1])[0]?.[0] || null
       }))
     };
+    if (allSanitizedProjects.length > 0 || Object.keys(wordTraceProjects).length > 0) {
+      Object.defineProperty(result, LOCAL_PROJECTS_KEY, {
+        value: {
+          portfolioProjects: allSanitizedProjects,
+          wordTraceProjects
+        },
+        enumerable: false,
+        configurable: true
+      });
+    }
+    return result;
   }
   globalThis.WrappedInsights = Object.freeze({ classify, summarize, countWords, tools:Object.freeze(tools),
     family:name => typeof name === 'string' ? mask(models, name.trim()) : 0 });

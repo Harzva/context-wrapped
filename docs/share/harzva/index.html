@@ -48,6 +48,7 @@
         <div class="reader-links">
           <a href="#make">怎么生成？</a>
           <a href="#atlas">看词云 ↓</a>
+          <a href="#portfolio-studio">工程版图 ↓</a>
           <a href="#model-story">模型与估值 ↓</a>
           <a href="https://github.com/Harzva/context-wrapped" target="_blank" rel="noreferrer">GitHub 源码 ↗</a>
         </div>
@@ -107,6 +108,7 @@
       </div>
       <p class="report-note" id="report-mode-note"><span class="note-symbol" aria-hidden="true">✳</span>仅统计作者选择公开的范围。</p>
 
+
     </section>
 
     <section class="page-width reading-notes" id="reading-notes" hidden aria-labelledby="notes-title">
@@ -121,6 +123,7 @@
         <div class="voice-lead">
           <h2 id="words-title">这一年，常说的那句话。</h2>
           <p class="signature" id="signature"></p>
+          <button type="button" class="text-button signature-trace" id="signature-trace" hidden>点击穿透查看模型与工程 →</button>
           <p class="voice-desc" id="voice-count"></p>
           <p class="voice-foot" id="voice-nudge"></p>
 
@@ -162,6 +165,71 @@
         </div>
       </details>
       <p class="annotation atlas-method">按预设中英文词表匹配，同一条消息内每个词和方向各计一次，重复的长模板只计一次。词云展示至少出现两次的词，最多收录 60 个。</p>
+    </section>
+
+    <section class="page-width xray-section" id="word-xray-panel" aria-labelledby="xray-title" hidden>
+      <div class="studio-head">
+        <div class="studio-head-main">
+          <p class="section-index">02A <span>／</span> WORD X-RAY · 词条穿透追踪</p>
+          <h2 id="xray-title">一个词，流经哪些智能体、模型与工程？</h2>
+          <p class="studio-lede" id="xray-lede">点击上方常用词、词云或下方词条，穿透查看它常出现的智能体、模型与对应工程。</p>
+        </div>
+        <p class="studio-status" id="xray-status" aria-live="polite"></p>
+      </div>
+      <div class="term-bar xray-pills" id="xray-pills" role="group" aria-label="快速切换高频词穿透"></div>
+      <div class="xray-workbench" id="xray-workbench">
+        <div class="stage-shell xray-stage" id="xray-stage" role="region" aria-label="词条穿透流向图：词条到智能体、模型与工程"></div>
+        <aside class="inspector-panel xray-inspector" id="xray-inspector" aria-label="词条穿透明细" aria-live="polite"></aside>
+      </div>
+      <div class="xray-spine" id="xray-spine" aria-label="词条穿透移动端明细"></div>
+      <p class="chart-insight studio-note" id="xray-note"></p>
+    </section>
+
+    <section class="page-width report-section portfolio-section" id="portfolio-studio" aria-labelledby="portfolio-title" hidden>
+      <div class="section-heading">
+        <div>
+          <p class="section-index">02B <span>／</span> PROJECTS &amp; DELIVERABLES</p>
+          <h2 id="portfolio-title">这一年，落地了哪些工程、网站与软件？</h2>
+          <p class="section-intro" id="portfolio-lede">统计今年实际投入过的工程目录与可公开的代表产出，按领域与形态呈现。</p>
+        </div>
+        <p class="section-sidecopy" id="portfolio-sidecopy">点击星座节点或下方目录，原地查看关联智能体、模型与代表产物。</p>
+      </div>
+      <div class="volume-strip deliverables-strip" id="deliverables-strip" aria-label="工程与产出概览">
+        <div class="volume-cell" id="pf-projects">
+          <span class="volume-label">活跃工程</span>
+          <strong class="volume-value" id="pf-projects-val">—</strong>
+          <span class="volume-sub" id="pf-projects-sub"></span>
+        </div>
+        <div class="volume-cell" id="pf-websites">
+          <span class="volume-label">线上网站与 Web</span>
+          <strong class="volume-value" id="pf-websites-val">—</strong>
+          <span class="volume-sub" id="pf-websites-sub"></span>
+        </div>
+        <div class="volume-cell" id="pf-software">
+          <span class="volume-label">桌面与移动软件</span>
+          <strong class="volume-value" id="pf-software-val">—</strong>
+          <span class="volume-sub" id="pf-software-sub"></span>
+        </div>
+        <div class="volume-cell" id="pf-tools">
+          <span class="volume-label">工具、技能与仓库</span>
+          <strong class="volume-value volume-accent" id="pf-tools-val">—</strong>
+          <span class="volume-sub" id="pf-tools-sub"></span>
+        </div>
+      </div>
+      <p class="privacy-redacted-note" id="pf-privacy-note" hidden></p>
+      <div class="term-bar pf-filters" id="pf-filters" role="group" aria-label="按产出形态筛选工程"></div>
+      <div class="pf-workbench" id="pf-workbench">
+        <div class="stage-shell pf-stage" id="pf-stage" role="region" aria-label="工程版图星座图"></div>
+        <aside class="inspector-panel pf-inspector" id="pf-inspector" aria-label="工程详情检查器" aria-live="polite"></aside>
+      </div>
+      <div class="pf-directions" id="pf-directions" hidden aria-label="方向与产出形态分布"></div>
+      <div class="pf-list-wrap" id="pf-list-wrap">
+        <div class="pf-list-head">
+          <h3 id="pf-list-title">代表工程与产出目录</h3>
+          <span class="pf-list-hint" id="pf-list-hint">按年度输入量排序 · 点击联动右侧详情</span>
+        </div>
+        <div class="pf-list" id="pf-list" role="list" aria-label="工程目录"></div>
+      </div>
     </section>
 
     <section class="month-section page-width report-section" aria-labelledby="month-title">
@@ -344,6 +412,7 @@
   <script src="../../persona.js"></script>
   <script src="../../themes.js"></script>
   <script src="../../chapters.js"></script>
+  <script src="../../xray.js"></script>
   <script src="../../story.js"></script>
   <script src="../../exhibit.js"></script>
   <script src="../../score.js"></script>

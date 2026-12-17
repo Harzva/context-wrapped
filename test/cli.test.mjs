@@ -47,6 +47,7 @@ function inspect(dir, name, offline = false) {
     assert.match(text, /WrappedStats\.demo\(\)/);
     assert.match(text, /data-display="pricing\.js"/);
     assert.match(text, /data-display="persona\.js"/);
+    assert.match(text, /data-display="xray\.js"/);
     return;
   }
   const data = JSON.parse(text.match(/window\.CW_REPORTS=(\[[^\n]*\]);<\/script>/)[1]);
@@ -269,4 +270,132 @@ test('CLI computes live LiteLLM costs, token splits, input volume, createdSessio
   assert.equal(stats.insights.tokenBreakdown.output, 500 + 400 + 10);
   assert.deepEqual(stats.insights.models.map(m => m.name), ['gpt-5.3-codex', 'claude-sonnet-4-5']);
   assert.ok(stats.insights.totalCostUsd > 0);
+});
+
+test('CLI keeps project names hidden by default, opts in sanitized basenames with --include-projects, and strips costs with --hide-cost', t => {
+  const { run, dir, write, exists } = setup(t);
+
+  write('codex-proj.jsonl', [
+    { type: 'session_meta', timestamp: '2026-06-01T10:00:00Z', payload: { id: 'cx-sec-1', cwd: '/Users/alice/work/private-project-secret', source: 'cli' } },
+    { type: 'turn_context', timestamp: '2026-06-01T10:00:01Z', payload: { model: 'gpt-5.3-codex', turn_id: 't1', cwd: '/Users/alice/work/private-project-secret' } },
+    { type: 'event_msg', timestamp: '2026-06-01T10:00:02Z', payload: { type: 'user_message', message: '优化 UI 页面布局' } },
+    { type: 'event_msg', timestamp: '2026-06-01T10:00:03Z', payload: { type: 'user_message', message: '继续' } },
+    { type: 'event_msg', timestamp: '2026-06-01T10:00:04Z', payload: { type: 'user_message', message: '继续' } },
+    { type: 'event_msg', timestamp: '2026-06-01T10:00:05Z', payload: {
+      type: 'token_count',
+      info: {
+        total_token_usage: { input_tokens: 10000, cached_input_tokens: 8000, output_tokens: 500, total_tokens: 10500 },
+        last_token_usage: { input_tokens: 10000, cached_input_tokens: 8000, output_tokens: 500, total_tokens: 10500 }
+      }
+    }}
+  ].map(r => JSON.stringify(r)).join('\n'));
+
+  write('claude-proj.jsonl', [
+    { type: 'user', sessionId: 'cl-sec-1', cwd: '/Volumes/ExternalDrive/apps/public-web-app', timestamp: '2026-06-02T10:00:00Z',
+      message: { role: 'user', content: '检查 API 接口性能' } },
+    { type: 'user', sessionId: 'cl-sec-1', cwd: '/Volumes/ExternalDrive/apps/public-web-app', timestamp: '2026-06-02T10:00:02Z',
+      message: { role: 'user', content: '继续' } },
+    { type: 'assistant', sessionId: 'cl-sec-1', timestamp: '2026-06-02T10:00:04Z', message: {
+      id: 'm-cl-1', role: 'assistant', model: 'claude-sonnet-4-5',
+      usage: { input_tokens: 1000, output_tokens: 400, cache_read_input_tokens: 4000, cache_creation_input_tokens: 600 }
+    }},
+    { type: 'user', sessionId: 'cl-bad-1', cwd: '/Users/alice/secret_key_prod', timestamp: '2026-06-02T11:00:00Z',
+      message: { role: 'user', content: '验收测试' } },
+    { type: 'user', sessionId: 'cl-bad-2', cwd: '/Users/alice/Desktop', timestamp: '2026-06-02T12:00:00Z',
+      message: { role: 'user', content: '验收测试' } },
+    { type: 'user', sessionId: 'cl-bad-3', cwd: 'users-alice-secretwork-2026', timestamp: '2026-06-02T12:05:00Z',
+      message: { role: 'user', content: '验收测试' } },
+    { type: 'user', sessionId: 'cl-bad-4', cwd: '未归属工程', timestamp: '2026-06-02T12:10:00Z',
+      message: { role: 'user', content: '验收测试' } }
+  ].map(r => JSON.stringify(r)).join('\n'));
+
+  const extractShared = html => JSON.parse(html.match(/globalThis\.WrappedExample = (\{[^\n]+\});/)[1]);
+
+  // 1. Default run: NEVER leaks private-project-secret or public-web-app
+  const defRes = run('--stats', 'def-stats.json', '--share', 'def-share.html', '--out', 'def-local.html', 'codex-proj.jsonl', 'claude-proj.jsonl');
+  assert.equal(defRes.status, 0, defRes.stderr);
+  const defStatsRaw = readFileSync(join(dir, 'def-stats.json'), 'utf8');
+  const defShareRaw = readFileSync(join(dir, 'def-share.html'), 'utf8');
+  const defLocalRaw = readFileSync(join(dir, 'def-local.html'), 'utf8');
+  const defLocalReports = defLocalRaw.match(/window\.CW_REPORTS=(\[[^\n]*\]);<\/script>/)[1];
+  for (const blob of [defStatsRaw, defShareRaw, defLocalRaw]) {
+    assert.doesNotMatch(blob, /private-project-secret|public-web-app|\/Users\/alice|ExternalDrive|secret_key_prod|users-alice-secretwork/);
+  }
+  for (const dataBlob of [defStatsRaw, defShareRaw, defLocalReports]) {
+    assert.doesNotMatch(dataBlob, /未归属工程/);
+  }
+  assert.match(defShareRaw, /WrappedXRay/);
+  assert.match(defShareRaw, /connect-src 'none'/);
+  assert.doesNotMatch(defShareRaw, /<input\b/i);
+
+  const defShare = extractShared(defShareRaw);
+  assert.deepEqual(defShare.insights.portfolio.projects, []);
+  assert.equal(defShare.insights.portfolio.projectsRedacted, true);
+  assert.ok(defShare.insights.portfolio.totalProjects >= 2);
+  assert.ok(defShare.insights.wordTraces['继续']);
+  assert.deepEqual(defShare.insights.wordTraces['继续'].projects, []);
+  assert.ok(defShare.insights.totalCostUsd > 0);
+
+  // 2. Explicit --include-projects: includes sanitized basenames ONLY (still rejects full paths, encoded OS paths, placeholders & secrets!)
+  const incRes = run('--include-projects', '--stats', 'inc-stats.json', '--share', 'inc-share.html', 'codex-proj.jsonl', 'claude-proj.jsonl');
+  assert.equal(incRes.status, 0, incRes.stderr);
+  const incStatsRaw = readFileSync(join(dir, 'inc-stats.json'), 'utf8');
+  const incShareRaw = readFileSync(join(dir, 'inc-share.html'), 'utf8');
+  for (const blob of [incStatsRaw, incShareRaw]) {
+    assert.doesNotMatch(blob, /\/Users\/alice|ExternalDrive|secret_key_prod|Desktop|users-alice-secretwork|未归属工程/);
+  }
+  const incShare = extractShared(incShareRaw);
+  const incNames = incShare.insights.portfolio.projects.map(p => p.name);
+  assert.ok(incNames.includes('private-project-secret'));
+  assert.ok(incNames.includes('public-web-app'));
+  assert.equal(incNames.length, 2);
+  const incSecretProj = incShare.insights.portfolio.projects.find(p => p.name === 'private-project-secret');
+  assert.deepEqual(incSecretProj.models, [{ name: 'gpt-5.3-codex', count: 3 }]);
+  const traceProjNames = incShare.insights.wordTraces['继续'].projects.map(p => p.name);
+  assert.ok(traceProjNames.includes('private-project-secret'));
+  assert.ok(traceProjNames.includes('public-web-app'));
+
+  // 3. Explicit --hide-cost: strips LiteLLM USD/CNY & unit prices cleanly from --share, --stats, and --out
+  const hideRes = run('--hide-cost', '--stats', 'hide-stats.json', '--share', 'hide-share.html', '--out', 'hide-local.html', 'codex-proj.jsonl', 'claude-proj.jsonl');
+  assert.equal(hideRes.status, 0, hideRes.stderr);
+  const hideShareRaw = readFileSync(join(dir, 'hide-share.html'), 'utf8');
+  const hideStats = JSON.parse(readFileSync(join(dir, 'hide-stats.json'), 'utf8'));
+  const hideShare = extractShared(hideShareRaw);
+  assert.doesNotMatch(hideShareRaw, /private-project-secret|public-web-app|\/Users\/alice/);
+  for (const rep of [hideStats, hideShare]) {
+    assert.equal(rep.pricingHidden, true);
+    assert.equal(rep.insights.totalCostUsd, undefined);
+    assert.equal(rep.insights.totalListUsd, undefined);
+    assert.equal(rep.insights.totalCostCny, undefined);
+    assert.ok(rep.insights.models.length >= 2);
+    for (const m of rep.insights.models) {
+      assert.equal(m.costUsd, undefined);
+      assert.equal(m.listUsd, undefined);
+      assert.equal(m.unitInPerM, undefined);
+      assert.equal(m.unitOutPerM, undefined);
+      assert.equal(m.unitCachePerM, undefined);
+    }
+  }
+
+  // 4. --example --hide-cost strips archive pricing cleanly
+  const exHideRes = run('--example', '--hide-cost', '--share', 'ex-hide.html');
+  assert.equal(exHideRes.status, 0, exHideRes.stderr);
+  const exHide = extractShared(readFileSync(join(dir, 'ex-hide.html'), 'utf8'));
+  assert.equal(exHide.pricingHidden, true);
+  assert.equal(exHide.archive.totalCostUsd, undefined);
+  assert.equal(exHide.archive.totalListUsd, undefined);
+  assert.equal(exHide.archive.totalCostCny, undefined);
+  for (const m of exHide.archive.models) {
+    assert.equal(m.costUsd, undefined);
+    assert.equal(m.listUsd, undefined);
+    assert.equal(m.unitInPerM, undefined);
+    assert.equal(m.unitOutPerM, undefined);
+    assert.equal(m.unitCachePerM, undefined);
+  }
+
+  // 5. --offline refuses --include-projects and --hide-cost
+  for (const badFlag of ['--include-projects', '--hide-cost']) {
+    assert.notEqual(run('--offline', badFlag, '--out', 'bad-offline.html').status, 0);
+    assert.equal(exists('bad-offline.html'), false);
+  }
 });

@@ -316,3 +316,192 @@ test('usage.direct subtracts OpenAI cached_input_tokens, retains unkeyed generic
   assert.equal(mCl.cacheReadTokens, 400);
   assert.equal(mCl.cacheWriteTokens, 50);
 });
+
+test('wordTraces & portfolio attribute Codex/Claude/Kimi sessions and gate project names behind includeProjects', () => {
+  const nightTs = n => new Date(2026, 4, 10, 23, 30, n).getTime();
+  const dayTs = n => new Date(2026, 4, 10, 14, 0, n).getTime();
+
+  const parser = WrappedParser.create({ suggestQuotes: true });
+
+  // Codex session in private-project-secret with gpt-5.3-codex (includes follow-ups and night message)
+  parser.startFile('codex-s1.jsonl');
+  parser.json([
+    { type: 'session_meta', timestamp: dayTs(0), payload: { id: 'cx-p1', cwd: '/Users/alice/workspace/private-project-secret', source: 'cli' } },
+    { type: 'turn_context', timestamp: dayTs(1), payload: { model: 'gpt-5.3-codex', turn_id: 't1', cwd: '/Users/alice/workspace/private-project-secret' } },
+    { type: 'event_msg', timestamp: dayTs(2), payload: { type: 'user_message', message: '优化 UI 页面布局' } },
+    { type: 'event_msg', timestamp: dayTs(3), payload: { type: 'user_message', message: '继续' } },
+    { type: 'event_msg', timestamp: nightTs(4), payload: { type: 'user_message', message: '继续' } },
+    { type: 'event_msg', timestamp: nightTs(5), payload: { type: 'token_count', info: {
+      total_token_usage: { input_tokens: 1000, cached_input_tokens: 700, output_tokens: 100, total_tokens: 1100 },
+      last_token_usage: { input_tokens: 1000, cached_input_tokens: 700, output_tokens: 100, total_tokens: 1100 }
+    }}}
+  ]);
+
+  // Empty Codex session in same year to confirm createdSessions metadata survives options object
+  parser.startFile('codex-empty.jsonl');
+  parser.json([
+    { type: 'session_meta', timestamp: dayTs(10), payload: { id: 'cx-empty', cwd: '/Users/alice/Desktop', source: 'cli' } }
+  ]);
+
+  // Claude Code session in alpha-console with claude-sonnet-4-5
+  parser.startFile('claude-s1.jsonl');
+  parser.json([
+    { type: 'user', sessionId: 'cl-p1', cwd: '/Volumes/ExternalDrive/apps/alpha-console', timestamp: dayTs(20),
+      message: { role: 'user', content: '优化 API 接口并做验收' } },
+    { type: 'user', sessionId: 'cl-p1', cwd: '/Volumes/ExternalDrive/apps/alpha-console', timestamp: dayTs(21),
+      message: { role: 'user', content: '继续' } },
+    { type: 'assistant', sessionId: 'cl-p1', timestamp: dayTs(22), message: {
+      id: 'cl-m1', role: 'assistant', model: 'claude-sonnet-4-5',
+      usage: { input_tokens: 300, output_tokens: 120, cache_read_input_tokens: 900, cache_creation_input_tokens: 100 }
+    }}
+  ]);
+
+  // Kimi Code wire session in kimi-studio with kimi-k2.5
+  parser.startFile('session-k1/agents/main/wire.jsonl');
+  parser.json([
+    { type: 'llm.request', sessionId: 'km-p1', cwd: '/Users/alice/code/kimi-studio', time: dayTs(30) / 1000, model: 'kimi-k2.5' },
+    { type: 'agent.message.appended', sessionId: 'km-p1', cwd: '/Users/alice/code/kimi-studio', time: dayTs(31) / 1000,
+      message: { message: { role: 'user', content: [{ type: 'text', text: '检查 UI 样式并验收' }] }, meta: { promptId: 'k1', source: 'input' } } },
+    { type: 'agent.message.appended', sessionId: 'km-p1', cwd: '/Users/alice/code/kimi-studio', time: dayTs(32) / 1000,
+      message: { message: { role: 'user', content: [{ type: 'text', text: '继续' }] }, meta: { promptId: 'k2', source: 'input' } } },
+    { type: 'usage.record', sessionId: 'km-p1', time: dayTs(33) / 1000, model: 'kimi-k2.5',
+      usage: { inputOther: 200, output: 80, inputCacheRead: 500, inputCacheCreation: 20 } }
+  ]);
+
+  // Sessions with unsafe, generic, encoded-path, or secret-looking paths that must NEVER surface even with includeProjects: true
+  parser.startFile('unsafe-paths.jsonl');
+  const unsafeCwds = [
+    '/Users/alice',
+    '/Users/alice/Desktop',
+    '/Users/alice/sk-proj1234567890abcdef',
+    '/Users/alice/my-password-vault',
+    '/Users/alice/creds.env',
+    '/Users/alice/12345678-1234-1234-1234-123456789abc',
+    'users-alice-secretwork-2026',
+    'proj_users-bob-private',
+    'home-bob-workspace-app',
+    'volumes-externaldrive-builds-foo',
+    'c-users-alice-desktop',
+    'private-var-folders-xyz',
+    '未归属工程'
+  ];
+  parser.json(unsafeCwds.map((cwd, idx) => ({
+    type: 'user', sessionId: 'unsafe-' + idx, cwd, timestamp: dayTs(50 + idx),
+    message: { role: 'user', content: '测试安全过滤' }
+  })));
+
+  const { events } = parser.finish();
+  // Raw events serialization must never leak any project paths or names
+  const rawEventsDump = JSON.stringify(events);
+  assert.doesNotMatch(rawEventsDump, /private-project-secret|alpha-console|kimi-studio|\/Users\/alice|ExternalDrive|sk-proj|my-password-vault|creds\.env|users-alice-secretwork|proj_users-bob|home-bob-workspace|volumes-externaldrive|private-var-folders/);
+
+  // 1. Default build (includeProjects omitted -> false): ZERO project names leaked anywhere
+  const [defaultReport] = WrappedStats.build(events);
+  const defaultDump = JSON.stringify(defaultReport);
+  assert.doesNotMatch(defaultDump, /private-project-secret|alpha-console|kimi-studio|\/Users\/alice|ExternalDrive|sk-proj|my-password-vault|creds\.env|users-alice-secretwork|proj_users-bob|home-bob-workspace|volumes-externaldrive|private-var-folders|未归属工程/);
+  assert.equal(defaultReport.sessions, 3 + unsafeCwds.length);
+  assert.equal(defaultReport.createdSessions, 4 + unsafeCwds.length);
+  assert.equal(defaultReport.insights.portfolio.publicProjects, false);
+  assert.deepEqual(defaultReport.insights.portfolio.projects, []);
+  assert.ok(defaultReport.insights.portfolio.totalProjects >= 3);
+  assert.ok(Array.isArray(defaultReport.insights.portfolio.directions) && defaultReport.insights.portfolio.directions.length === 8);
+  const deliv = defaultReport.insights.portfolio.deliverables;
+  assert.equal(typeof deliv.websites, 'number');
+  assert.equal(typeof deliv.software, 'number');
+  assert.equal(typeof deliv.agentTools, 'number');
+  assert.equal(typeof deliv.mediaResearch, 'number');
+
+  // Verify wordTraces attribution on default build (tools, models, domains present; projects strictly empty)
+  const traces = defaultReport.insights.wordTraces;
+  assert.ok(traces && typeof traces === 'object');
+  const cont = traces['继续'];
+  assert.ok(cont, 'phrase 继续 must be traced');
+  assert.equal(cont.count, 4);
+  assert.equal(cont.sessions, 3);
+  assert.equal(cont.followPct, 100);
+  assert.equal(cont.nightPct, 25);
+  assert.equal(cont.modelMatchedSessions, 3);
+  assert.deepEqual(cont.tools, [
+    { name: 'Codex', count: 2 },
+    { name: 'Claude Code', count: 1 },
+    { name: 'Kimi Code', count: 1 }
+  ]);
+  const contModels = new Map(cont.models.map(m => [m.name, m.count]));
+  assert.equal(contModels.get('gpt-5.3-codex'), 2);
+  assert.equal(contModels.get('claude-sonnet-4-5'), 1);
+  assert.equal(contModels.get('kimi-k2.5'), 1);
+  assert.ok(cont.domains.length >= 1, 'bare nudge 继续 should inherit session domain attribution');
+  assert.deepEqual(cont.projects, [], 'default wordTraces must keep projects empty');
+
+  for (const kw of ['优化', 'UI', '验收']) {
+    assert.ok(traces[kw], `keyword ${kw} must be traced`);
+    assert.equal(traces[kw].count, 2);
+    assert.deepEqual(traces[kw].projects, []);
+    assert.ok(traces[kw].tools.length >= 2);
+    assert.ok(traces[kw].models.length >= 2);
+  }
+
+  // 2. Opt-in build ({ includeProjects: true }): sanitized basenames ONLY, preserves createdSessions meta,
+  //    and reconciles project.models counts in input messages (matching project.tools and wordTraces.models)
+  const [optReport] = WrappedStats.build(events, { includeProjects: true });
+  assert.equal(optReport.createdSessions, 4 + unsafeCwds.length, 'passing options object must preserve parser meta createdSessions');
+  assert.equal(optReport.insights.portfolio.publicProjects, true);
+  const pfNames = optReport.insights.portfolio.projects.map(p => p.name);
+  assert.ok(pfNames.includes('private-project-secret'));
+  assert.ok(pfNames.includes('alpha-console'));
+  assert.ok(pfNames.includes('kimi-studio'));
+  assert.equal(pfNames.length, 3, 'unsafe/generic/encoded-path/secret slugs must still be rejected');
+
+  const secretProj = optReport.insights.portfolio.projects.find(p => p.name === 'private-project-secret');
+  assert.equal(secretProj.sessions, 1);
+  assert.equal(secretProj.inputs, 3);
+  assert.deepEqual(secretProj.tools, [{ name: 'Codex', count: 3 }]);
+  assert.deepEqual(secretProj.models, [{ name: 'gpt-5.3-codex', count: 3 }], 'project models must count input messages, not sessions');
+
+  const optDump = JSON.stringify(optReport);
+  assert.doesNotMatch(optDump, /\/Users\/alice|ExternalDrive|Desktop|sk-proj|my-password-vault|creds\.env|12345678-1234|users-alice-secretwork|proj_users-bob|home-bob-workspace|volumes-externaldrive|c-users-alice|private-var-folders|未归属工程/);
+
+  const optContProjects = new Map(optReport.insights.wordTraces['继续'].projects.map(p => [p.name, p.count]));
+  assert.equal(optContProjects.get('private-project-secret'), 2);
+  assert.equal(optContProjects.get('alpha-console'), 1);
+  assert.equal(optContProjects.get('kimi-studio'), 1);
+
+  const optUiProjects = new Map(optReport.insights.wordTraces['UI'].projects.map(p => [p.name, p.count]));
+  assert.equal(optUiProjects.get('private-project-secret'), 1);
+  assert.equal(optUiProjects.get('kimi-studio'), 1);
+
+  // Direct sanitizeProject boundary checks (including encoded OS path slugs and unattributed placeholders)
+  assert.equal(WrappedParser.sanitizeProject('/Users/alice/work/context-wrapped/'), 'context-wrapped');
+  assert.equal(WrappedParser.sanitizeProject('C:\\Users\\alice\\repos\\MyApp_2'), 'MyApp_2');
+  for (const rejected of [
+    '/Users/alice',
+    '/Volumes/ExternalDrive',
+    '/Users/alice/Desktop',
+    '/Users/alice/secret_key_prod',
+    'https://example.com/repo',
+    'config.env',
+    'users-alice-secretwork-2026',
+    'proj_users-bob-private',
+    'home-bob-workspace-app',
+    'volumes-externaldrive-builds-foo',
+    'c-users-alice-desktop',
+    'private-var-folders-xyz',
+    '未归属工程',
+    'unassigned'
+  ]) {
+    assert.equal(WrappedParser.sanitizeProject(rejected), '', `sanitizeProject must reject ${rejected}`);
+  }
+
+  // Encoded project slug falls through cleanly to sanitized projectPath basename on shards
+  const shardParser = WrappedParser.create();
+  shardParser.startFile('month-2026-07.js');
+  shardParser.line('window.__UIA_SHARDS__["2026-07"] = ' + JSON.stringify([
+    {
+      classification: 'human', text: '优化页面样式', software: 'Codex', timestamp: dayTs(80),
+      sessionId: 'shard-s1', project: 'users-alice-secretwork-2026', projectPath: '/Users/alice/work/clean-fallback-app'
+    }
+  ]) + ';');
+  const [shardOpt] = WrappedStats.build(shardParser.finish().events, { includeProjects: true });
+  assert.deepEqual(shardOpt.insights.portfolio.projects.map(p => p.name), ['clean-fallback-app']);
+  assert.doesNotMatch(JSON.stringify(shardOpt), /users-alice-secretwork|\/Users\/alice/);
+});

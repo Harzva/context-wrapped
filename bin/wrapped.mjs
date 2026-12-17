@@ -9,6 +9,7 @@ import { reader, viewerKit } from './reader.mjs';
 import { movie } from './video.mjs';
 import '../docs/themes.js';
 import '../docs/chapters.js';
+import '../local/download.js';
 
 const usage = [
   '用法  node bin/wrapped.mjs --out <新文件.html> [--year YYYY] <文件或目录> ...',
@@ -17,6 +18,7 @@ const usage = [
   '--stats 写汇总 JSON，--notes 读自己的智能体撰写的解读 JSON，--name 指定公开昵称。',
   '--video 在本机用 Chrome 导出 MP4，可追加 --silent 关闭配乐。--share 写只读 HTML，不上传。',
   '--theme 选择 aurora、dusk、swiss、celadon 或 paper。--short 选择精简版。',
+  '--include-projects 在输出中包含脱敏后的工程名（默认隐藏）。--hide-cost 隐藏模型估值金额。',
   '--example 使用已公开的 Harzva 年报，不能和会话目录混用。',
   '--offline 只打包离线工具与作者年报，不读取会话记录。',
   '仅处理指定的本机记录。目录内递归查找 JSONL、NDJSON、conversations.json 及数字分片、month-YYYY-MM.js。',
@@ -35,7 +37,7 @@ function options(args) {
     if (!arg.startsWith('-')) { config.inputs.push(arg); continue; }
     const key = arg.slice(2);
     if (!arg.startsWith('--') || Object.hasOwn(config,key)) throw new UserError(usage);
-    if (['offline','example','silent','short'].includes(key)) { config[key]=true; continue; }
+    if (['offline','example','silent','short','include-projects','hide-cost'].includes(key)) { config[key]=true; continue; }
     const value = args.shift();
     if (!value || value.startsWith('-')) throw new UserError(usage);
     if (key==='year' && /^20\d\d$/.test(value)) config.year=Number(value);
@@ -71,7 +73,7 @@ const ignored = new Set(['node_modules', '.git', '.hg', '.svn', '.cache', '.venv
 const logName = /\.(?:jsonl|ndjson)$|^conversations(?:[-_.]?\d+)?\.json$|^month-\d{4}-\d{2}\.js$/i;
 const readFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
 
-async function collect(inputs) {
+async function collect(inputs, { includeProjects = false } = {}) {
   const parser = globalThis.WrappedParser.create();
   const seen = new Set();
   let count = 0, failed = 0;
@@ -115,7 +117,9 @@ async function collect(inputs) {
   }
   if (!count) throw new UserError('没有可读取的会话文件。请检查路径、读取权限和文件类型，符号链接会跳过。');
   if (!events.length) throw new UserError('没有找到带时间的用户输入。请检查文件格式和记录范围。');
-  return globalThis.WrappedStats.build(events);
+  return includeProjects
+    ? globalThis.WrappedStats.build(events, { includeProjects: true })
+    : globalThis.WrappedStats.build(events);
 }
 
 // Use only assets local to the distributed web app, never paths from the input.
@@ -159,17 +163,21 @@ async function main() {
   let report;
   if (args.example) {
     await import('../docs/example.js');
-    report = globalThis.WrappedExample;
+    report = structuredClone(globalThis.WrappedExample);
   } else if (!args.offline) {
     await import('../local/insights.js');
     await import('../local/usage.js');
     await import('../local/parser.js');
     await import('../local/stats.js');
-    const reports = await collect(args.inputs);
+    const reports = await collect(args.inputs, { includeProjects: Boolean(args['include-projects']) });
     report = args.year ? reports.find(r => r.year === args.year) : reports[0];
     if (!report) throw new UserError('指定年份没有可用数据。可选年份为 ' + reports.map(r => r.year).join('、') + '。');
   }
-  const stats = args.stats ? JSON.stringify(report,(key,v)=>['notes','signature','byline'].includes(key)?undefined:v,2)+'\n' : null;
+  const keepProjects = Boolean(args.example || args['include-projects']);
+  if (report && args['hide-cost']) {
+    report = globalThis.redactForShare(report, { projects: keepProjects, pricing: false, traces: true });
+  }
+  const stats = args.stats ? JSON.stringify(report,(key,v)=>['notes','signature','byline','sharePrefs'].includes(key)?undefined:v,2)+'\n' : null;
   if (args.theme) report.theme = args.theme;
   if (args.short) report.short = true;
   if (args.name) report.byline = args.name;
@@ -188,7 +196,14 @@ async function main() {
     return;
   }
   if (args.stats) await save(args.stats,stats);
-  if (args.share) await save(args.share,reader(report));
+  if (args.share) {
+    const shareReport = globalThis.redactForShare(report, {
+      projects: keepProjects,
+      pricing: !args['hide-cost'],
+      traces: true
+    });
+    await save(args.share,reader(shareReport));
+  }
   console.log(report.year+' 年统计完成，共 '+report.days+' 个活跃日，'+report.sessions+' 场会话，'+report.total+' 次输入。');
   if (args.video) {
     console.log('正在用本机浏览器制作竖屏 MP4…');

@@ -27,7 +27,7 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
     '光是这句话，我就说了 54 次。<br>今年我和 AI 聊了 2,190 场，最长那次聊了 206 轮。' :
     '在 '+report.days.toLocaleString('zh-CN')+' 个活跃日里，我和 AI 聊了 '+report.sessions.toLocaleString('zh-CN')+' 场，发出 '+report.total.toLocaleString('zh-CN')+' 条消息。';
   const asset = name => assets[name];
-  const scripts = ['pricing.js','persona.js','themes.js','chapters.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js'];
+  const scripts = ['pricing.js','persona.js','themes.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js'];
   const inline = s=>'\x3cscript nonce="'+nonce+'">'+s.replace(/<\/script/gi,'<\\/script')+ '\x3c/script>';
   const scriptTags = hosted ? ['example.js',...scripts].map(f=>'\x3cscript src="'+prefix+f+'">\x3c/script>').join('\n  ') :
     inline('globalThis.WrappedExample = '+JSON.stringify(report).replaceAll('<','\\u003c')+';')+'\n'+scripts.map(f=>inline(asset(f))).join('\n');
@@ -76,7 +76,8 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
         <div class="reader-links">
           <a href="#make">怎么生成？</a>
           ${hosted || report?.insights?.wordCloud?.length>=3?'<a href="#atlas">看词云 ↓</a>':''}
-          ${hosted || report?.archive || report?.insights?.modelSessions || report?.insights?.tokenSessions?'<a href="#model-story">模型与估值 ↓</a>':''}
+          ${hosted || report?.portfolio?.totalProjects || report?.insights?.portfolio?.totalProjects?'<a href="#portfolio-studio">工程版图 ↓</a>':''}
+          ${hosted || report?.archive || report?.insights?.modelSessions || report?.insights?.tokenSessions?'<a href="#model-story">'+(report?.pricingHidden?'模型统计 ↓':'模型与估值 ↓')+'</a>':''}
           ${landing?'<a href="./share/harzva/">Harzva 的分享页 ↗</a>':'<a href="'+repo+'" target="_blank" rel="noreferrer">GitHub 源码 ↗</a>'}
         </div>
       </div>

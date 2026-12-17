@@ -56,16 +56,22 @@
     const maxCount = Math.max(1, ...clean.map(w => w.count));
     const denom = Math.max(maxCount, Number(report?.insights?.classified) || Number(report?.total) || maxCount);
 
+    const traces = report?.insights?.wordTraces || report?.archive?.wordTraces || report?.wordTraces || null;
+    const tracesActive = Boolean(traces && report?.sharePrefs?.traces !== false && Object.keys(traces).length > 0);
     const summaryLabel = get('term-summary-label');
     if (summaryLabel) summaryLabel.textContent = '查看全部 ' + clean.length + ' 个高频词排行';
     const summaryHint = get('term-summary-hint');
-    if (summaryHint) summaryHint.textContent = '按命中消息数排序 · 点击可联动词云';
+    if (summaryHint) {
+      summaryHint.textContent = tracesActive
+        ? '按命中消息数排序 · 点击联动词云与词条穿透'
+        : '按命中消息数排序 · 点击可联动词云';
+    }
 
     const cloudNodes = new Map();
     const listButtons = new Map();
     let selectedCloud = null;
 
-    function selectTerm(term) {
+    function selectTerm(term, notifyXRay = false) {
       if (!term) return;
       selectedTermName = term.name;
       selectedCloud?.setAttribute('aria-pressed','false');
@@ -80,6 +86,7 @@
       if (readout) {
         readout.textContent = '「' + term.name + '」出现在 ' + fmt(term.count) + ' 条输入里（约占分析消息 ' + share + '）。';
       }
+      if (notifyXRay) window.WrappedXRay?.selectWord?.(term.name);
     }
 
     for (const b of boxes) {
@@ -89,9 +96,9 @@
       svgNode(g,'text',{'text-anchor':'middle','font-size':b.size,'font-weight':b.weight,
         fill:colors[b.group]||c.ink,y:Math.round(b.size*.34)},b.name);
       cloudNodes.set(b.name, g);
-      g.addEventListener('click',()=>selectTerm(b));
+      g.addEventListener('click',()=>selectTerm(b, true));
       g.addEventListener('keydown',event=>{
-        if (event.key===' ' || event.key==='Enter') {event.preventDefault();selectTerm(b);}
+        if (event.key===' ' || event.key==='Enter') {event.preventDefault();selectTerm(b, true);}
       });
     }
 
@@ -151,7 +158,7 @@
         shareNode.textContent = share;
 
         btn.append(rank, dot, name, track, count, shareNode);
-        btn.addEventListener('click', () => selectTerm(w));
+        btn.addEventListener('click', () => selectTerm(w, true));
         listButtons.set(w.name, btn);
         li.append(btn);
         listHost.append(li);
@@ -193,7 +200,7 @@
 
     const initial = clean.find(w => w.name === selectedTermName) || boxes[0] || clean[0];
     renderTermList();
-    selectTerm(initial);
+    selectTerm(initial, false);
   }
   function radar(rows) {
     const {svg}=chart('radar-plot','八个协作方向的输入条数');
@@ -270,6 +277,7 @@
     document.dispatchEvent(new Event('wrapped-style'));
     redraw(theme);
     atlas(resetAtlas);
+    window.WrappedXRay?.refreshTheme?.();
   }
   function lengthChanged(r) {
     const {scenes,duration}=plan(r);

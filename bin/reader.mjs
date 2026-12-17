@@ -16,14 +16,14 @@ const music = source.match(/<button [^>]*id="music-toggle".*?<\/button>/s)[0];
 const art = source.match(/<figure class="art-figure".*?<\/figure>/s)[0]
   .replace('以便在本机生成年报','以便查看这份年报');
 const sections = source.slice(source.indexOf('<section class="report page-width"'),source.indexOf('</main>'))
-  .replace(/<div class="(?:report-tools|export-row|closing-actions)".*?<\/div>/gs,'')
+  .replace(/<div class="(?:report-tools|export-row|share-prefs|closing-actions)".*?<\/div>/gs,'')
   .replace(/<div id="quote-control".*?<\/div>/s,'')
   .replace('导入本地记录后，数字与图形会换成你的年度轨迹。','按记录覆盖的日期统计。')
   .replace('作者真实年报，仅展示汇总统计。','仅统计作者选择公开的范围。')
   .replace(/[ \t]+$/gm,'').trimEnd();
 
 const markup = {icon,brand,music,art,sections};
-const common = ['pricing.js','persona.js','themes.js','chapters.js','story.js','exhibit.js','score.js','player.js','viewer.js','style.css'];
+const common = ['pricing.js','persona.js','themes.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','style.css'];
 const staticFiles = ['.nojekyll','example.js',...common,'reader.js'];
 
 export function reader(report=null, landing=false, baseUrl) {
