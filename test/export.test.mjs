@@ -35,6 +35,12 @@ test('the hosted site is reproducible and has no local generator or video assets
     assert.match(code,/id="cache-waterfall"/);
     assert.match(code,/id="cost-compare-toggle"/);
     assert.match(code,/id="model-controls"/);
+    assert.match(code,/id="model-view-toggle"/);
+    assert.match(code,/id="model-ribbon-wrap"/);
+    assert.match(code,/id="model-ribbon"/);
+    assert.match(code,/id="model-pk-tray"/);
+    assert.match(code,/id="model-quadrant-wrap"/);
+    assert.match(code,/id="model-quadrant"/);
     assert.doesNotMatch(code,/<input|<select|<video|<form|data-action=|\.mp4\b|(?:app|parser|film|encode|usage)\.js/i);
   }
   const jsFiles = files.filter(d=>d.name.endsWith('.js')).map(d=>d.name);
@@ -61,10 +67,18 @@ test('reader site builder supports custom host and subpath deployments', t => {
   assert.match(landing,/id="cache-waterfall"/);
   assert.match(landing,/id="cost-compare-toggle"/);
   assert.match(landing,/id="model-controls"/);
+  assert.match(landing,/id="model-view-toggle"/);
+  assert.match(landing,/id="model-ribbon-wrap"/);
+  assert.match(landing,/id="model-pk-tray"/);
+  assert.match(landing,/id="model-quadrant-wrap"/);
   assert.match(share,/id="cache-matrix"/);
   assert.match(share,/id="cache-waterfall"/);
   assert.match(share,/id="cost-compare-toggle"/);
   assert.match(share,/id="model-controls"/);
+  assert.match(share,/id="model-view-toggle"/);
+  assert.match(share,/id="model-ribbon-wrap"/);
+  assert.match(share,/id="model-pk-tray"/);
+  assert.match(share,/id="model-quadrant-wrap"/);
   assert.match(landing,/<meta property="og:url" content="https:\/\/watchpaw\.store\/context-wrapped\/">/);
   assert.match(landing,/<meta property="og:image" content="https:\/\/watchpaw\.store\/context-wrapped\/share\/harzva\/preview\.jpg">/);
   assert.match(share,/<link rel="canonical" href="https:\/\/watchpaw\.store\/context-wrapped\/share\/harzva\/">/);
@@ -364,6 +378,12 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
       if (!n || !n.tagName) return false;
       if (sel === '[data-cost-mode]') return n.dataset && 'costMode' in n.dataset;
       if (sel === '[data-mix-kind]') return n.dataset && 'mixKind' in n.dataset;
+      if (sel === '[data-model-view]') return n.dataset && 'modelView' in n.dataset;
+      if (sel === '[data-model-hover]') return n.dataset && 'modelHover' in n.dataset;
+      if (sel === '[data-pk-swap]') return n.dataset && 'pkSwap' in n.dataset;
+      if (sel === '[data-pk-clear]') return n.dataset && 'pkClear' in n.dataset;
+      if (sel === '[data-pk-model]') return n.dataset && 'pkModel' in n.dataset;
+      if (sel === '[data-xray-word]') return n.dataset && 'xrayWord' in n.dataset;
       if (sel === '.model-board-head > span') return false;
       if (sel.startsWith('.')) return n.classList.contains(sel.slice(1));
       return false;
@@ -439,7 +459,8 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
       },
       click() { this.dispatch('click', { target: this, preventDefault() {} }); },
       querySelectorAll(sel) { return walk(this, sel, []); },
-      focus() {}
+      focus() {},
+      scrollIntoView() {}
     };
     return node;
   }
@@ -453,14 +474,16 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
     'cost-compare-toggle', 'cache-waterfall',
     'token-mix-total', 'token-mix-bar', 'token-mix-legend',
     'model-board-wrap', 'model-controls', 'model-sort-group', 'model-family-group', 'model-filter-status',
-    'model-col-cost-head', 'model-board', 'all-models', 'model-method', 'model-method-body',
+    'model-view-toggle', 'model-ribbon-wrap', 'model-ribbon-readout', 'model-pk-preset', 'model-ribbon', 'model-ribbon-legend',
+    'model-pk-tray', 'model-quadrant-wrap', 'model-quadrant-readout', 'model-quadrant-legend', 'model-quadrant', 'model-quadrant-detail',
+    'model-board-head', 'model-col-cost-head', 'model-board', 'model-board-foot', 'all-models', 'model-method', 'model-method-body',
     'volume-strip', 'vol-sessions', 'vol-sessions-val', 'vol-sessions-sub',
     'vol-chars', 'vol-chars-val', 'vol-chars-sub', 'vol-tokens', 'vol-tokens-val', 'vol-tokens-sub',
     'vol-cost', 'vol-cost-val', 'vol-cost-sub',
     'words-title', 'signature', 'voice-count', 'voice-nudge', 'voice-chart', 'voice-caption',
     'follow-insight', 'depth-insight', 'archive-note', 'persona-studio', 'advice-list',
     'notes-title', 'reading-notes', 'observations', 'report-owner', 'overview-lede', 'report-mode-note',
-    'month-title', 'month-narrative', 'rhythm-title', 'collab-title'
+    'month-title', 'month-narrative', 'rhythm-title', 'collab-title', 'word-xray-panel', 'xray-pills'
   ];
   const byId = new Map(ids.map(id => { const n = makeNode(); n.id = id; return [id, n]; }));
   const btnActual = makeNode('button');
@@ -470,12 +493,26 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   btnNoCache.dataset.costMode = 'nocache';
   btnNoCache.setAttribute('aria-pressed', 'false');
   byId.get('cost-compare-toggle').append(btnActual, btnNoCache);
+  const btnViewList = makeNode('button');
+  btnViewList.className = 'text-button model-view-btn';
+  btnViewList.dataset.modelView = 'list';
+  btnViewList.setAttribute('aria-pressed', 'true');
+  const btnViewQuad = makeNode('button');
+  btnViewQuad.className = 'text-button model-view-btn';
+  btnViewQuad.dataset.modelView = 'quadrant';
+  btnViewQuad.setAttribute('aria-pressed', 'false');
+  byId.get('model-view-toggle').append(btnViewList, btnViewQuad);
   byId.get('cache-waterfall').setAttribute('hidden', '');
 
+  const xrayCalls = [];
   const document = {
     body: makeNode('body'),
     getElementById: id => byId.get(id) || null,
-    querySelectorAll: sel => sel === '[data-cost-mode]' ? [btnActual, btnNoCache] : [],
+    querySelectorAll: sel => {
+      if (sel === '[data-cost-mode]') return [btnActual, btnNoCache];
+      if (sel === '[data-model-view]') return [btnViewList, btnViewQuad];
+      return [];
+    },
     createElement: tag => makeNode(tag),
     createElementNS: (_, tag) => makeNode(tag),
     createTextNode: text => ({ textContent: String(text ?? '') })
@@ -485,6 +522,9 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
     WrappedPricing: globalThis.WrappedPricing,
     WrappedPersona: globalThis.WrappedPersona,
     WrappedChapters: { tips: () => [] },
+    WrappedXRay: {
+      selectWord(word, opts) { xrayCalls.push({ word, opts }); return true; }
+    },
     globalThis: null
   };
   sandbox.globalThis = sandbox;
@@ -570,20 +610,161 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   famBtns.find(b => b.dataset.modelFamily === 'all').click();
   assert.equal(byId.get('model-board').children.length, 8);
 
-  // Inline Model Anatomy Drawer expand / single-open / collapse / Esc
+  // Inline Model Anatomy Drawer expand / single-open / collapse / Esc + discoverable 剖析 ▾ & X-Ray cross-link
+  const getDrawer = wrap => wrap.children.find(c => c.classList.contains('model-drawer'));
+  const getPkBtn = wrap => wrap.children.find(c => c.classList.contains('model-pk-btn'));
   const rowWrap0 = byId.get('model-board').children[0];
   const rowWrap1 = byId.get('model-board').children[1];
-  assert.equal(rowWrap0.children[1].hidden, true);
+  assert.ok(getPkBtn(rowWrap0) && getPkBtn(rowWrap0).tagName === 'BUTTON');
+  assert.equal(rowWrap0.children[0].querySelectorAll('.model-pk-btn').length, 0, 'PK button must be sibling, never nested in row toggle');
+  assert.match(rowWrap0.children[0].textContent, /剖析 ▾/);
+  assert.equal(getDrawer(rowWrap0).hidden, true);
   rowWrap0.children[0].click();
   assert.equal(rowWrap0.children[0].getAttribute('aria-expanded'), 'true');
-  assert.equal(rowWrap0.children[1].hidden, false);
-  assert.match(rowWrap0.children[1].textContent, /单价阶梯标尺/);
-  assert.match(rowWrap0.children[1].textContent, /无缓存全价/);
+  assert.match(rowWrap0.children[0].textContent, /收起 ▴/);
+  assert.equal(getDrawer(rowWrap0).hidden, false);
+  assert.match(getDrawer(rowWrap0).textContent, /单价阶梯标尺/);
+  assert.match(getDrawer(rowWrap0).textContent, /无缓存全价/);
+  assert.match(getDrawer(rowWrap0).textContent, /在 X-Ray 追踪 ↑/);
+  const xrayJumpBtn = getDrawer(rowWrap0).querySelectorAll('.drawer-xray-jump')[0];
+  assert.ok(xrayJumpBtn && xrayJumpBtn.dataset.xrayWord);
+  xrayCalls.length = 0;
+  xrayJumpBtn.click();
+  assert.equal(xrayCalls.length, 1);
+  assert.equal(xrayCalls[0].word, xrayJumpBtn.dataset.xrayWord);
+  assert.equal(xrayCalls[0].opts?.scroll, true);
   rowWrap1.children[0].click();
-  assert.equal(rowWrap0.children[1].hidden, true);
-  assert.equal(rowWrap1.children[1].hidden, false);
+  assert.equal(getDrawer(rowWrap0).hidden, true);
+  assert.match(rowWrap0.children[0].textContent, /剖析 ▾/);
+  assert.equal(getDrawer(rowWrap1).hidden, false);
   byId.get('model-board').dispatch('keydown', { key: 'Escape' });
-  assert.equal(rowWrap1.children[1].hidden, true);
+  assert.equal(getDrawer(rowWrap1).hidden, true);
+
+  // Wave 6: Sort-Reactive Share Ribbon (tokens -> cost -> nocache -> saved -> sessions)
+  assert.equal(byId.get('model-ribbon-wrap').hidden, false);
+  assert.equal(byId.get('model-ribbon').children.length, 7, 'top 6 + aggregated other segment');
+  assert.equal(byId.get('model-ribbon').children[0].dataset.modelHover, 'gpt-6.2-sol');
+  assert.match(byId.get('model-ribbon-readout').textContent, /按 Token 分布.*gpt-6\.2-sol.*31\.1%/);
+
+  // Hovering segment updates readout & highlights matching row; click opens drawer
+  const seg1 = byId.get('model-ribbon').children[1];
+  assert.equal(seg1.dataset.modelHover, 'gpt-6-astra');
+  seg1.dispatch('mouseenter');
+  assert.match(byId.get('model-ribbon-readout').textContent, /gpt-6-astra/);
+  assert.equal(rowWrap1.classList.contains('is-ribbon-hot'), true);
+  seg1.dispatch('mouseleave');
+  assert.equal(rowWrap1.classList.contains('is-ribbon-hot'), false);
+  assert.match(byId.get('model-ribbon-readout').textContent, /居首 gpt-6\.2-sol/);
+  seg1.click();
+  assert.equal(getDrawer(rowWrap1).hidden, false);
+  byId.get('model-board').dispatch('keydown', { key: 'Escape' });
+
+  // Metric switching updates ribbon leader & shares dynamically
+  sortBtns.find(b => b.dataset.modelSort === 'cost').click();
+  assert.equal(byId.get('model-ribbon').children[0].dataset.modelHover, 'gpt-6-astra');
+  assert.match(byId.get('model-ribbon-readout').textContent, /按花费分布.*gpt-6-astra.*65\.4%.*\$14,103/);
+  btnNoCache.click();
+  assert.match(byId.get('model-ribbon-readout').textContent, /按无缓存全价分布.*gpt-6-astra/);
+  btnActual.click();
+  sortBtns.find(b => b.dataset.modelSort === 'saved').click();
+  assert.equal(byId.get('model-ribbon').children[0].dataset.modelHover, 'gpt-6-astra');
+  assert.match(byId.get('model-ribbon-readout').textContent, /按缓存省钱分布.*gpt-6-astra.*55\.\d%/);
+  sortBtns.find(b => b.dataset.modelSort === 'sessions').click();
+  assert.equal(byId.get('model-ribbon').children[0].dataset.modelHover, 'hy4-flash-free');
+  assert.match(byId.get('model-ribbon-readout').textContent, /按会话分布.*hy4-flash-free.*21\.8%/);
+  sortBtns.find(b => b.dataset.modelSort === 'tokens').click();
+
+  // Wave 6: Model PK & What-If Swap Calculator (1-click preset + swap + 3rd model + clear)
+  assert.equal(byId.get('model-pk-tray').hidden, true);
+  assert.equal(byId.get('model-pk-preset').hidden, false);
+  assert.match(byId.get('model-pk-preset').textContent, /试比主力 vs 高性价比/);
+  byId.get('model-pk-preset').click();
+  assert.equal(byId.get('model-pk-tray').hidden, false);
+  assert.equal(byId.get('model-pk-preset').hidden, true);
+  const pkText = byId.get('model-pk-tray').textContent;
+  assert.match(pkText, /gpt-6-astra/);
+  assert.match(pkText, /deepseek-v4\.1-flash/);
+  assert.match(pkText, /33\.3×/);
+  assert.match(pkText, /\$14,103/);
+  assert.match(pkText, /\$165\.02/);
+  assert.match(pkText, /省 \$13,938 · -98\.8%/);
+
+  // Reverse swap direction via [data-pk-swap]
+  const swapBtn = byId.get('model-pk-tray').querySelectorAll('[data-pk-swap]')[0];
+  assert.ok(swapBtn);
+  swapBtn.click();
+  assert.match(byId.get('model-pk-tray').textContent, /假如把 deepseek-v4\.1-flash 的 .* 换给 gpt-6-astra 跑/);
+  assert.match(byId.get('model-pk-tray').textContent, /多花 \$5,625/);
+
+  // Adding 3rd and 4th models caps at 3 cleanly, and [data-pk-clear] resets tray
+  Story.togglePkModel('gpt-6.2-sol');
+  assert.equal(byId.get('model-pk-tray').querySelectorAll('.model-pk-col').length, 3);
+  Story.togglePkModel('hy4-flash-free');
+  assert.equal(byId.get('model-pk-tray').querySelectorAll('.model-pk-col').length, 3);
+  const clearPkBtn = byId.get('model-pk-tray').querySelectorAll('[data-pk-clear]')[0];
+  assert.ok(clearPkBtn);
+  clearPkBtn.click();
+  assert.equal(byId.get('model-pk-tray').hidden, true);
+  assert.equal(byId.get('model-pk-preset').hidden, false);
+
+  // Wave 6: View Toggle & Value Quadrant Bubble Chart (coordinates, free lane, collision-free labels, filter dimming)
+  assert.equal(byId.get('model-view-toggle').hidden, false);
+  assert.equal(byId.get('model-quadrant-wrap').hidden, true);
+  btnViewQuad.click();
+  assert.equal(btnViewQuad.getAttribute('aria-pressed'), 'true');
+  assert.equal(btnViewList.getAttribute('aria-pressed'), 'false');
+  assert.equal(byId.get('model-quadrant-wrap').hidden, false);
+  assert.equal(byId.get('model-board').hidden, true);
+  assert.equal(byId.get('model-quadrant').getAttribute('viewBox'), '0 0 920 340');
+  const quadSvgText = byId.get('model-quadrant').textContent;
+  assert.match(quadSvgText, /\$0 免费档/);
+  assert.match(quadSvgText, /重炮攻坚/);
+  assert.match(quadSvgText, /性价比主力/);
+  assert.match(quadSvgText, /精锐点杀/);
+  assert.match(quadSvgText, /免费 \/ 轻量高频/);
+
+  const quadLayout = Story.computeQuadrantLayout(exSummary, { familyFilter: 'all', isNoCache: false });
+  assert.ok(quadLayout && quadLayout.hasFreeLane === true);
+  const freePt = quadLayout.points.find(p => p.name === 'hy4-flash-free');
+  const astraPt = quadLayout.points.find(p => p.name === 'gpt-6-astra');
+  assert.ok(freePt && freePt.inFreeLane === true && freePt.cy === quadLayout.plot.freeLaneY);
+  assert.ok(freePt.r >= 7 && freePt.r <= 26);
+  assert.ok(astraPt && !astraPt.inFreeLane && astraPt.cy < quadLayout.plot.paidY1);
+  for (const pt of quadLayout.points) {
+    assert.ok(pt.r >= 7 && pt.r <= 26, `radius out of range for ${pt.name}: ${pt.r}`);
+    assert.ok(pt.cx >= quadLayout.plot.x0 && pt.cx <= quadLayout.plot.x1, `cx out of bounds for ${pt.name}`);
+    assert.ok(pt.cy >= quadLayout.plot.y0 && pt.cy <= quadLayout.plot.y1, `cy out of bounds for ${pt.name}`);
+  }
+  for (let i = 0; i < quadLayout.labels.length; i++) {
+    for (let j = i + 1; j < quadLayout.labels.length; j++) {
+      const a = quadLayout.labels[i].bbox;
+      const b = quadLayout.labels[j].bbox;
+      const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      assert.equal(overlap, false, `quadrant labels overlap: ${quadLayout.labels[i].text} vs ${quadLayout.labels[j].text}`);
+    }
+  }
+
+  // Family filter in Quadrant view dims non-matching bubbles & keeps matching bubbles interactive
+  famBtns.find(b => b.dataset.modelFamily === 'GPT').click();
+  const quadNodesGpt = byId.get('model-quadrant').querySelectorAll('.quad-node');
+  const dimmedNodes = quadNodesGpt.filter(n => n.classList.contains('is-dimmed'));
+  const activeNodes = quadNodesGpt.filter(n => !n.classList.contains('is-dimmed'));
+  assert.ok(dimmedNodes.length > 0 && activeNodes.length > 0);
+  assert.equal(dimmedNodes[0].getAttribute('role'), undefined);
+  assert.equal(activeNodes[0].getAttribute('role'), 'button');
+  // Clicking a bubble opens #model-quadrant-detail with full Anatomy Drawer
+  const astraNode = activeNodes.find(n => n.dataset.model === 'gpt-6-astra');
+  assert.ok(astraNode);
+  astraNode.click();
+  assert.equal(byId.get('model-quadrant-detail').hidden, false);
+  assert.match(byId.get('model-quadrant-detail').textContent, /gpt-6-astra/);
+  assert.match(byId.get('model-quadrant-detail').textContent, /单价阶梯标尺/);
+  byId.get('model-quadrant-wrap').dispatch('keydown', { key: 'Escape' });
+  assert.equal(byId.get('model-quadrant-detail').hidden, true);
+  famBtns.find(b => b.dataset.modelFamily === 'all').click();
+  btnViewList.click();
+  assert.equal(byId.get('model-quadrant-wrap').hidden, true);
+  assert.equal(byId.get('model-board').hidden, false);
 
   // 2. Exact split local report with high & low hit-rate models + free model
   const exactReport = {
@@ -619,11 +800,27 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   assert.ok(exactSorts.some(b => b.dataset.modelSort === 'cache'));
   exactSorts.find(b => b.dataset.modelSort === 'cache').click();
   assert.equal(byId.get('model-board').children[0].dataset.model, 'gpt-5.4');
+  assert.equal(byId.get('model-ribbon').children[0].dataset.modelHover, 'gpt-5.4');
+  assert.match(byId.get('model-ribbon-readout').textContent, /按缓存命中量分布.*gpt-5\.4/);
   const exactCells = byId.get('cache-matrix').children;
   assert.equal(exactCells.length, 100);
   assert.ok(exactCells.some(c => c.classList.contains('is-cache-write')));
 
-  // 3. pricingHidden (e.g. #share-pricing unchecked) hides dollar savings, waterfall, what-if & cost sorts cleanly while keeping cache hit rate + matrix visible
+  // Exact-split What-If Swap preserves source model's exact input/cacheRead/output split
+  const exactSummary = Story.summarizeModels(exactReport);
+  const gpt54Row = exactSummary.rows.find(r => r.name === 'gpt-5.4');
+  const sonnetRow = exactSummary.rows.find(r => r.name === 'claude-sonnet-4-5');
+  const freeRow = exactSummary.rows.find(r => r.name === 'hy4-flash-free');
+  const swapExact = Story.computeModelSwap(gpt54Row, sonnetRow, exactSummary, false);
+  const expectedSonnet = (20_000 * 3 + 20_000 * 15 + 980_000 * 0.3) / 1e6;
+  assert.ok(swapExact && Math.abs(swapExact.dstCostUsd - expectedSonnet) < 1e-6);
+  const swapToFree = Story.computeModelSwap(gpt54Row, freeRow, exactSummary, false);
+  assert.ok(swapToFree && swapToFree.dstCostUsd === 0 && swapToFree.deltaLabel.includes('-100%'));
+
+  // 3. pricingHidden (e.g. #share-pricing unchecked) hides dollar savings, waterfall, what-if & cost sorts cleanly while keeping cache hit rate + matrix + non-cost ribbon/quadrant/PK functional
+  Story.togglePkModel('gpt-5.4');
+  Story.togglePkModel('claude-sonnet-4-5');
+  Story.setModelView('quadrant');
   Story.draw({ ...exactReport, pricingHidden: true });
   assert.equal(byId.get('cache-band').hidden, false);
   assert.equal(byId.get('cache-hit-val').textContent, '86.3%');
@@ -638,6 +835,17 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   assert.doesNotMatch(byId.get('cache-sav-val').textContent, /\$/);
   assert.match(byId.get('model-board').textContent, /缓存命中 98\.0%/);
   assert.doesNotMatch(byId.get('model-board').textContent, /\$/);
+  // Pricing OFF safety on Wave 6 Ribbon, Quadrant (Y=会话数) & PK (zero $ figures, no swap)
+  assert.equal(byId.get('model-ribbon-wrap').hidden, false);
+  assert.doesNotMatch(byId.get('model-ribbon-readout').textContent, /\$/);
+  assert.equal(byId.get('model-quadrant-wrap').hidden, false);
+  assert.match(byId.get('model-quadrant').textContent, /↑ 会话数/);
+  assert.doesNotMatch(byId.get('model-quadrant').textContent, /\$/);
+  assert.doesNotMatch(byId.get('model-quadrant-readout').textContent, /\$/);
+  assert.equal(byId.get('model-pk-tray').hidden, false);
+  assert.equal(byId.get('model-pk-tray').querySelectorAll('[data-pk-swap]').length, 0);
+  assert.doesNotMatch(byId.get('model-pk-tray').textContent, /\$/);
+  Story.setModelView('list');
 
   // 4. Unsplit report with no empiricalMix hides cache band gracefully (zero fake numbers)
   const unsplitReport = {
@@ -662,4 +870,8 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   assert.equal(byId.get('cache-waterfall').hidden, true);
   assert.equal(byId.get('cost-compare-toggle').hidden, true);
   assert.equal(byId.get('model-controls').hidden, true);
+  assert.equal(byId.get('model-view-toggle').hidden, true);
+  assert.equal(byId.get('model-ribbon-wrap').hidden, true);
+  assert.equal(byId.get('model-quadrant-wrap').hidden, true);
+  assert.equal(byId.get('model-pk-tray').hidden, true);
 });

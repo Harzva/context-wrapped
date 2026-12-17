@@ -171,18 +171,44 @@
     source.buffer = buffer;
     source.loop = true;
     source.connect(level);
-    level.connect(ctx.destination);
+    let analyser = null;
+    if (live && typeof ctx.createAnalyser === 'function') {
+      try {
+        const node = ctx.createAnalyser();
+        node.fftSize = 256;
+        node.smoothingTimeConstant = 0.78;
+        node.minDecibels = -88;
+        node.maxDecibels = -18;
+        if (typeof node.connect === 'function') {
+          level.connect(node);
+          node.connect(ctx.destination);
+        } else {
+          level.connect(ctx.destination);
+          level.connect(node);
+        }
+        analyser = node;
+      } catch {
+        analyser = null;
+        try { level.disconnect(); } catch {}
+        level.connect(ctx.destination);
+      }
+    } else {
+      level.connect(ctx.destination);
+    }
     const start = ctx.currentTime;
     if (live) {
       level.gain.setValueAtTime(0, start);
       level.gain.linearRampToValueAtTime(1, start + .07);
     }
     source.start(start);
-    return { source, level, start };
+    return { source, level, analyser, start };
   }
 
   function create() {
     let audio, track, playing = false, cleanup, pending, generation = 0;
+    let rawBins = new Uint8Array(128);
+    const defaultBins = new Float32Array(64);
+    const energyBins = new Float32Array(64);
     function release() {
       generation++;
       clearTimeout(cleanup);
@@ -190,8 +216,12 @@
         track?.source.stop();
         track?.source.disconnect();
         track?.level.disconnect();
+        track?.analyser?.disconnect?.();
         audio.close().catch(() => {});
       }
+      rawBins.fill(0);
+      defaultBins.fill(0);
+      energyBins.fill(0);
       audio = track = pending = null;
       playing = false;
     }
@@ -276,7 +306,38 @@
       const elapsed = Math.max(0, audio.currentTime - track.start);
       return Math.exp(-6 * ((elapsed / beatTime) % 1));
     }
-    return { play, stop, pause, beat, dispose: release };
+    function spectrum(out) {
+      const target = out && typeof out.length === 'number' ? out : defaultBins;
+      if (!playing || !track?.analyser || audio?.state !== 'running' || typeof track.analyser.getByteFrequencyData !== 'function') {
+        for (let i = 0; i < target.length; i++) target[i] = 0;
+        return target;
+      }
+      const binCount = Math.max(1, Number(track.analyser.frequencyBinCount) || 128);
+      if (rawBins.length !== binCount) rawBins = new Uint8Array(binCount);
+      try {
+        track.analyser.getByteFrequencyData(rawBins);
+      } catch {
+        for (let i = 0; i < target.length; i++) target[i] = 0;
+        return target;
+      }
+      for (let i = 0; i < target.length; i++) {
+        const src = i + 1;
+        const v = src < rawBins.length ? rawBins[src] / 255 : 0;
+        target[i] = v > 1 ? 1 : v < 0 ? 0 : v;
+      }
+      return target;
+    }
+    function energy() {
+      if (!playing || !track?.analyser || audio?.state !== 'running') return 0;
+      const bins = spectrum(energyBins);
+      let bassSum = 0, midSum = 0, highSum = 0;
+      for (let i = 0; i < 8; i++) bassSum += bins[i];
+      for (let i = 8; i < 28; i++) midSum += bins[i];
+      for (let i = 28; i < 64; i++) highSum += bins[i];
+      const weighted = (bassSum / 8) * .55 + (midSum / 20) * .35 + (highSum / 36) * .10;
+      return weighted > 1 ? 1 : weighted < 0 ? 0 : weighted;
+    }
+    return { play, stop, pause, beat, spectrum, energy, dispose: release };
   }
   globalThis.WrappedScore = Object.freeze({ create, render, renderAsync });
 })();

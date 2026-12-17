@@ -327,10 +327,27 @@
       } catch { window.prompt('复制这一幕的链接',target); }
     };
   }
+  function reportDays(r) {
+    if (Array.isArray(r?.daily) && (r.daily.length === 365 || r.daily.length === 366)) return r.daily.length;
+    const y = Math.trunc(Number(r?.year)) || 2026;
+    return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 366 : 365;
+  }
+  function syncArtNote() {
+    const note = get('art-note');
+    if (!note) return;
+    const days = reportDays(report);
+    const motionBtn = get('motion-toggle');
+    const movingOn = motionBtn ? motionBtn.getAttribute('aria-pressed') !== 'false' : !motion.matches;
+    const on = movingOn && (document.body.classList.contains('music-on') || music?.getAttribute('aria-pressed') === 'true');
+    note.textContent = on
+      ? '外圈 ' + days + ' 天随音乐频谱律动，刻度越长表示输入越多'
+      : '外圈 ' + days + ' 天，刻度越长表示输入越多';
+  }
   function syncAudio() {
     const on=music.getAttribute('aria-pressed')==='true';
     audio.setAttribute('aria-pressed',String(on));
     audio.textContent=on?'关音乐':'开音乐';
+    syncArtNote();
   }
   function render() {
     const {scene}=draw(at);
@@ -399,6 +416,9 @@
     run(!still);
   }
   new MutationObserver(syncAudio).observe(music,{attributes:true,attributeFilter:['aria-pressed']});
+  new MutationObserver(syncArtNote).observe(document.body,{attributes:true,attributeFilter:['class']});
+  const motionBtn=get('motion-toggle');
+  if (motionBtn) new MutationObserver(syncArtNote).observe(motionBtn,{attributes:true,attributeFilter:['aria-pressed']});
   audio.onclick=()=>music.click();
   get('chapter-prev').onclick=()=>seek(selected-1);
   get('chapter-next').onclick=()=>seek(selected+1);
@@ -437,10 +457,21 @@
     mount(r,paintArt) {
       const changed = report !== r;
       report=r;
-      redraw=paintArt;
+      redraw=paintArt || (theme=>{
+        const art=get('artwork');
+        if (!art) return;
+        art.style.backgroundColor=theme.bg;
+        if (typeof window.artSVG==='function') art.innerHTML=window.artSVG(report,true);
+        const daily=window.WrappedExhibit?.normalizeDaily?.(report) || report.daily || [];
+        const peak=Math.max(1,...daily);
+        const trace=window.ringTraces?.(daily.map(n=>Math.sqrt(n/peak)),theme.ring);
+        const bars=window.WrappedExhibit?.outerBars?.(report,theme);
+        if (trace) window.RingPlayer?.mount(art,trace,theme,bars);
+      });
       if (!r.theme && activeTheme) r.theme=activeTheme.id;
       apply(skin(r.theme), changed);
+      syncArtNote();
       lengthChanged(r);
-    },lengthChanged,open
+    },lengthChanged,open,syncArtNote
   });
 })();

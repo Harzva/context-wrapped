@@ -10,7 +10,40 @@
   let wantMusic = new URLSearchParams(location.search).get('music') !== '0';
   let armed = false, autoBusy = false;
   let score, audioSequence = 0, frame = 0, previous = null, time = 0, beat = 0;
-  let drawFrame, resize, visibility;
+  let drawFrame, resize, visibility, activeBars = null, currentLayer = null;
+  const specBuf = new Float32Array(64);
+  const zeroBuf = new Float32Array(64);
+  let audioEnergy = 0, activeBins = 0;
+  function sampleAudio() {
+    if (audible && score) {
+      if (typeof score.spectrum === 'function') score.spectrum(specBuf);
+      else specBuf.fill(0);
+      audioEnergy = typeof score.energy === 'function' ? (score.energy() || 0) : 0;
+      let count = 0;
+      for (let i = 0; i < specBuf.length; i++) {
+        if (specBuf[i] > 0.02) count++;
+      }
+      activeBins = count;
+    } else {
+      specBuf.fill(0);
+      audioEnergy = 0;
+      activeBins = 0;
+    }
+  }
+  function audioState() {
+    if (audible && score) sampleAudio();
+    else {
+      specBuf.fill(0);
+      audioEnergy = 0;
+      activeBins = 0;
+    }
+    return Object.freeze({
+      audible,
+      moving,
+      energy: Number(audioEnergy.toFixed(4)),
+      activeBins
+    });
+  }
   function buttons() {
     motion.setAttribute('aria-pressed', String(moving));
     motion.querySelector('span').textContent = moving ? '暂停动画' : '播放动画';
@@ -27,7 +60,8 @@
       const pulse = audible ? score?.beat() || 0 : 0;
       beat += (pulse-beat)*(1 - Math.exp(-dt*13));
       time += dt * (1 + .48*beat);
-      drawFrame();
+      sampleAudio();
+      drawFrame(dt);
     }
     frame = requestAnimationFrame(update);
   }
@@ -37,13 +71,16 @@
     previous = null;
     if (moving && inView && !document.hidden && drawFrame) frame = requestAnimationFrame(update);
   }
-  function mount(host, trace, theme) {
+  function mount(host, trace, theme, bars) {
     resize?.disconnect();
     visibility?.disconnect();
+    currentLayer?.remove();
     const layer = document.createElement('canvas');
     layer.setAttribute('aria-hidden', 'true');
     const ctx = layer.getContext('2d');
     if (!ctx) return;
+    currentLayer = layer;
+    activeBars = typeof bars === 'function' ? bars : null;
     const point = (x,y,start) => {
       if (start) { ctx.beginPath(); ctx.moveTo(x,y); }
       else ctx.lineTo(x,y);
@@ -54,9 +91,13 @@
       ctx.stroke();
     };
     host.append(layer);
-    drawFrame = () => {
-      WrappedThemes.paint(ctx,theme,900,680,time,0,beat);
-      trace(time,beat,point,end);
+    drawFrame = (dt = 0) => {
+      const live = audible && moving;
+      WrappedThemes.paint(ctx, theme, 900, 680, time, 0, live ? Math.max(beat, audioEnergy * .65) : 0);
+      trace(time, live ? beat : 0, point, end);
+      if (activeBars) {
+        activeBars(ctx, dt, live, live ? specBuf : zeroBuf, live ? audioEnergy : 0, live ? beat : 0);
+      }
     };
     function fit() {
       const scale = Math.min(devicePixelRatio || 1, 2);
@@ -66,10 +107,15 @@
       ctx.setTransform(layer.width/900,0,0,layer.height/680,0,0);
       ctx.lineWidth = 1.45;
       ctx.lineJoin = 'round';
-      drawFrame();
+      drawFrame(0);
     }
     fit();
-    host.querySelector('.still-rings').style.display = 'none';
+    const still = host.querySelector('.still-rings');
+    if (still) still.style.display = 'none';
+    if (activeBars) {
+      const outer = host.querySelector('.outer-bars');
+      if (outer) outer.style.display = 'none';
+    }
     resize = new ResizeObserver(fit);
     resize.observe(host);
     visibility = new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; refresh(); });
@@ -147,8 +193,15 @@
     disarm();
     audioSequence++;
     audible = false;
+    specBuf.fill(0);
+    audioEnergy = 0;
+    activeBins = 0;
     score?.stop();
     buttons();
+    if (!moving) {
+      activeBars?.reset?.();
+      drawFrame?.(0);
+    }
   }
   music.addEventListener('click', () => {
     disarm();
@@ -156,14 +209,38 @@
     wantMusic = audible;
     buttons();
     if (audible) startAudio();
-    else { audioSequence++; score?.stop(); }
+    else {
+      audioSequence++;
+      specBuf.fill(0);
+      audioEnergy = 0;
+      activeBins = 0;
+      score?.stop();
+      if (!moving) {
+        activeBars?.reset?.();
+        drawFrame?.(0);
+      }
+    }
   });
   motion.addEventListener('click', () => {
     moving = !moving;
     buttons();
+    if (!moving) {
+      beat = 0;
+      activeBars?.reset?.();
+      drawFrame?.(0);
+    }
     refresh();
   });
-  mq.addEventListener('change', () => { moving = !mq.matches; buttons(); refresh(); });
+  mq.addEventListener('change', () => {
+    moving = !mq.matches;
+    buttons();
+    if (!moving) {
+      beat = 0;
+      activeBars?.reset?.();
+      drawFrame?.(0);
+    }
+    refresh();
+  });
   document.addEventListener('visibilitychange', () => {
     refresh();
     if (document.hidden) {
@@ -180,6 +257,9 @@
     score?.dispose();
     score = undefined;
     audible = false;
+    specBuf.fill(0);
+    audioEnergy = 0;
+    activeBins = 0;
     buttons();
   });
   window.addEventListener('pageshow', event => {
@@ -188,7 +268,7 @@
     if (wantMusic && !document.hidden) autoStart();
     else if (wantMusic) arm();
   });
-  window.RingPlayer = {mount, refresh, silence};
+  window.RingPlayer = {mount, refresh, silence, audioState};
   buttons();
   if (wantMusic && !document.hidden) autoStart();
   else if (wantMusic) arm();

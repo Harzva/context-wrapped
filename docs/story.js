@@ -144,12 +144,106 @@
   let costCompareMode = 'actual';
   let modelSortKey = 'tokens';
   let modelFamilyFilter = 'all';
+  let modelViewMode = 'list';
+  let pkModels = [];
   let expandedModelName = null;
+  let ribbonDefaultReadout = '';
+  let quadrantDefaultReadout = '';
   let pinnedMixFocus = '';
   let activePersona = null;
   let activeTone = 'roast';
   let activeVoiceKey = 'intents';
   let selectedTracePhrase = '';
+
+  const isReducedMotion = () => (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+
+  function scrollTargetIntoView(node) {
+    if (!node || typeof node.scrollIntoView !== 'function') return;
+    node.scrollIntoView({ behavior: isReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+  }
+
+  function shortModelName(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const stripped = s.replace(/^(?:magpie\/codex\/|google\/models\/|aliyun-token-plan\/|opencode-go\/|kimi-code\/|deepseek\/|qwen-vip\/|mistral\/|codex\/|openai\/|anthropic\/)/i, '');
+    return stripped.length > 20 ? stripped.slice(0, 19) + '…' : stripped;
+  }
+
+  function pctShare(part, total) {
+    if (!(part > 0) || !(total > 0)) return '0%';
+    const p = (part * 100) / total;
+    if (p < 0.1) return '<0.1%';
+    if (p >= 99.95) return '100%';
+    return p.toFixed(1) + '%';
+  }
+
+  function formatAxisTokens(v) {
+    if (v >= 1e8) {
+      const n = v / 1e8;
+      return (n >= 10 ? Math.round(n) : Number(n.toFixed(1))) + '亿';
+    }
+    if (v >= 1e4) {
+      const n = v / 1e4;
+      return (n >= 10 ? Math.round(n) : Number(n.toFixed(1))) + '万';
+    }
+    return fmt(v);
+  }
+
+  function formatAxisUsd(v) {
+    if (v >= 1000) return '$' + Math.round(v).toLocaleString('en-US');
+    if (v >= 1) return '$' + Math.round(v);
+    if (v >= 0.1) return '$' + Number(v.toFixed(1));
+    return '$' + Number(v.toFixed(2));
+  }
+
+  function formatAxisSessions(v) {
+    return Math.round(v).toLocaleString('zh-CN') + '场';
+  }
+
+  function findModelTraceWords(r, modelName) {
+    const traces = getWordTraces(r);
+    if (!traces || !modelName) return [];
+    const target = String(modelName).trim().toLowerCase();
+    if (!target) return [];
+    const hits = [];
+    for (const [word, trace] of Object.entries(traces)) {
+      if (!trace || !Array.isArray(trace.models)) continue;
+      let best = 0;
+      for (const m of trace.models) {
+        if (!m || !m.name) continue;
+        if (String(m.name).trim().toLowerCase() === target) {
+          best = Math.max(best, posNum(m.count));
+        }
+      }
+      if (best > 0) {
+        hits.push({ word, modelCount: best, totalCount: posNum(trace.count) });
+      }
+    }
+    hits.sort((a, b) => (b.modelCount - a.modelCount) || (b.totalCount - a.totalCount) || a.word.localeCompare(b.word));
+    return hits.slice(0, 3);
+  }
+
+  function jumpToXRayWord(word) {
+    if (!word) return;
+    selectedTracePhrase = word;
+    const ok = globalThis.WrappedXRay?.selectWord?.(word, { scroll: true });
+    if (!ok) {
+      const pills = get('xray-pills');
+      if (pills) {
+        for (const btn of pills.children || []) {
+          if (btn.dataset?.word === word) {
+            btn.click?.();
+            break;
+          }
+        }
+      }
+      scrollTargetIntoView(get('word-xray-panel'));
+    }
+  }
 
   function triggerTrace(word, scroll = true) {
     if (!word) return;
@@ -972,6 +1066,1125 @@
         : (summary.families || []).some(f => f.key === modelFamilyFilter);
       if (!valid) modelFamilyFilter = 'all';
     }
+    const plotEligible = summary.rows.filter(r => !r.isOther && r.tokens > 0).length;
+    if (plotEligible < 2) modelViewMode = 'list';
+    const validNames = new Set(summary.rows.filter(r => !r.isOther).map(r => r.name));
+    pkModels = pkModels.filter(name => validNames.has(name)).slice(0, 3);
+  }
+
+  function pickPkPresetPair(summary) {
+    if (!summary || !Array.isArray(summary.rows)) return null;
+    const named = summary.rows.filter(r => !r.isOther && r.tokens > 0);
+    const pool = named.length >= 2 ? named : summary.rows.filter(r => !r.isOther && r.sessions > 0);
+    if (pool.length < 2) return null;
+
+    if (summary.pricingHidden) {
+      const byTok = pool.slice().sort((a, b) => (b.tokens - a.tokens) || (b.sessions - a.sessions));
+      const primary = byTok[0];
+      const bySess = pool.filter(r => r.name !== primary.name).sort((a, b) => (b.sessions - a.sessions) || (b.tokens - a.tokens));
+      return bySess[0] ? [primary, bySess[0]] : null;
+    }
+
+    const byCost = pool.slice().sort((a, b) => (b.actualUsd - a.actualUsd) || (b.tokens - a.tokens));
+    const primary = byCost[0];
+    const others = pool.filter(r => r.name !== primary.name);
+    const cheapPaid = others
+      .filter(r => !r.free && r.rate?.matched && r.rate.inputPerM > 0 && r.rate.inputPerM <= 0.5 && (primary.rate?.inputPerM <= 0 || r.rate.inputPerM < primary.rate.inputPerM))
+      .sort((a, b) => (b.tokens - a.tokens) || (b.sessions - a.sessions));
+    if (cheapPaid[0]) return [primary, cheapPaid[0]];
+
+    const cheaperPaid = others
+      .filter(r => !r.free && r.rate?.matched && r.rate.inputPerM > 0 && (primary.rate?.inputPerM <= 0 || r.rate.inputPerM < primary.rate.inputPerM))
+      .sort((a, b) => (a.rate.inputPerM - b.rate.inputPerM) || (b.tokens - a.tokens));
+    if (cheaperPaid[0]) return [primary, cheaperPaid[0]];
+
+    const fallback = others.slice().sort((a, b) => (b.tokens - a.tokens) || (b.sessions - a.sessions));
+    return fallback[0] ? [primary, fallback[0]] : null;
+  }
+
+  function computeModelSwap(src, dst, summary, isNoCache = false) {
+    const P = globalThis.WrappedPricing;
+    if (!src || !dst || !P || !(src.tokens > 0)) return null;
+    const srcPriced = src.free || src.actualUsd > 0 || src.rate?.matched;
+    const dstPriced = dst.free || dst.rate?.matched;
+    if (!srcPriced || !dstPriced) return null;
+
+    const srcCostUsd = src.free ? 0 : (isNoCache ? posNum(src.noCacheUsd) : posNum(src.actualUsd));
+    const mix = summary?.empiricalMix || summary?.blendRatio || P.blendRatio;
+    let dstCostUsd = 0;
+
+    if (!dst.free) {
+      const dstRate = P.lookup(dst.name);
+      if (!dstRate.matched) return null;
+      const calcForSplit = (inT, outT, crT, cwT) => {
+        if (isNoCache) {
+          return ((inT + crT + cwT) * dstRate.inputPerM + outT * dstRate.outputPerM) / 1e6;
+        }
+        const est = P.estimate({
+          model: dst.name,
+          tokens: inT + outT + crT + cwT,
+          inputTokens: inT,
+          outputTokens: outT,
+          cacheReadTokens: crT,
+          cacheWriteTokens: cwT
+        });
+        return posNum(est.actualUsd);
+      };
+
+      if (src.hasSplit && src.splitSum > 0) {
+        dstCostUsd += calcForSplit(src.inputTokens, src.outputTokens, src.cacheReadTokens, src.cacheWriteTokens);
+        const rest = Math.max(0, src.tokens - src.splitSum);
+        if (rest > 0) {
+          dstCostUsd += calcForSplit(
+            rest * posNum(mix.input),
+            rest * posNum(mix.output),
+            rest * posNum(mix.cacheRead),
+            rest * posNum(mix.cacheWrite)
+          );
+        }
+      } else {
+        dstCostUsd = calcForSplit(
+          src.tokens * posNum(mix.input),
+          src.tokens * posNum(mix.output),
+          src.tokens * posNum(mix.cacheRead),
+          src.tokens * posNum(mix.cacheWrite)
+        );
+      }
+    }
+
+    const deltaUsd = dstCostUsd - srcCostUsd;
+    const savedUsd = srcCostUsd - dstCostUsd;
+    const pctDelta = srcCostUsd > 0 ? (deltaUsd / srcCostUsd) * 100 : null;
+    const isSaving = savedUsd > 0.005;
+    const isIncrease = deltaUsd > 0.005;
+    let deltaLabel = '成本基本持平';
+    if (isSaving) {
+      const pctStr = dst.free ? '-100%' : '-' + Math.min(100, (savedUsd / srcCostUsd) * 100).toFixed(1) + '%';
+      deltaLabel = '省 ' + fmtUsd(savedUsd) + ' · ' + pctStr;
+    } else if (isIncrease) {
+      if (srcCostUsd > 0) {
+        const mult = dstCostUsd / srcCostUsd;
+        const rateStr = mult >= 5 ? mult.toFixed(1) + '×' : '+' + ((deltaUsd / srcCostUsd) * 100).toFixed(1) + '%';
+        deltaLabel = '多花 ' + fmtUsd(deltaUsd) + ' · ' + rateStr;
+      } else {
+        deltaLabel = '需新增 ' + fmtUsd(dstCostUsd) + '（原模型免费）';
+      }
+    } else if (src.free && dst.free) {
+      deltaLabel = '二者均为免费档（$0）';
+    }
+
+    return {
+      srcModel: src.name,
+      dstModel: dst.name,
+      tokens: src.tokens,
+      srcCostUsd,
+      dstCostUsd,
+      deltaUsd,
+      savedUsd,
+      pctDelta,
+      isSaving,
+      isIncrease,
+      deltaLabel,
+      isNoCache: Boolean(isNoCache)
+    };
+  }
+
+  function getRibbonMetric(summary, filtered) {
+    const isNoCache = !summary.pricingHidden && costCompareMode === 'nocache' && summary.totalCacheSavedUsd > 0;
+    const defs = {
+      tokens: { key: 'tokens', label: '按 Token 分布', get: r => posNum(r.tokens), fmt: v => tokens(v) + ' Token' },
+      cost: {
+        key: 'cost',
+        label: isNoCache ? '按无缓存全价分布' : '按花费分布',
+        get: r => posNum(isNoCache ? r.noCacheUsd : r.actualUsd),
+        fmt: v => fmtUsd(v)
+      },
+      saved: { key: 'saved', label: '按缓存省钱分布', get: r => posNum(r.cacheSavedUsd), fmt: v => '省 ' + fmtUsd(v) },
+      sessions: { key: 'sessions', label: '按会话分布', get: r => posNum(r.sessions), fmt: v => fmt(v) + ' 场' },
+      cache: {
+        key: 'cache',
+        label: '按缓存命中量分布',
+        get: r => r.cacheReadTokens > 0 ? posNum(r.cacheReadTokens) : (r.cacheHitRate !== null ? posNum(r.tokens) * posNum(r.cacheHitRate) : 0),
+        fmt: (v, r) => (r && r.cacheHitRate !== null ? '命中 ' + fmtHitRate(r.cacheHitRate) + ' · ' : '') + tokens(v)
+      }
+    };
+    const chosen = defs[modelSortKey] || defs.tokens;
+    const total = filtered.reduce((s, r) => s + chosen.get(r), 0);
+    if (total > 0) return chosen;
+    const tokTotal = filtered.reduce((s, r) => s + posNum(r.tokens), 0);
+    if (tokTotal > 0) {
+      return { ...defs.tokens, label: modelFamilyFilter === '__free__' ? '免费档按 Token 分布' : defs.tokens.label };
+    }
+    const sessTotal = filtered.reduce((s, r) => s + posNum(r.sessions), 0);
+    if (sessTotal > 0) return defs.sessions;
+    return chosen;
+  }
+
+  function setRibbonHoverState(modelName, readoutText) {
+    const ribbon = get('model-ribbon');
+    put('model-ribbon-readout', readoutText || ribbonDefaultReadout);
+    if (ribbon) {
+      if (modelName) ribbon.dataset.ribbonHover = modelName;
+      else delete ribbon.dataset.ribbonHover;
+    }
+    const board = get('model-board');
+    if (board) {
+      for (const wrap of board.children || []) {
+        wrap.classList?.toggle('is-ribbon-hot', Boolean(modelName && wrap.dataset?.model === modelName));
+      }
+    }
+    const quad = get('model-quadrant');
+    if (quad) {
+      for (const node of quad.querySelectorAll?.('.quad-node') || []) {
+        node.classList?.toggle('is-ribbon-hot', Boolean(modelName && node.dataset?.model === modelName));
+      }
+    }
+    const wrap = get('model-ribbon-wrap');
+    if (wrap) {
+      for (const keyEl of wrap.querySelectorAll?.('.model-ribbon-key') || []) {
+        keyEl.classList?.toggle('is-hot', Boolean(modelName && keyEl.dataset?.model === modelName));
+      }
+    }
+  }
+
+  function focusAndOpenModel(modelName) {
+    if (!activeModelSummary || !modelName) return;
+    expandedModelName = modelName;
+    if (modelViewMode === 'quadrant') {
+      renderModelQuadrant(activeModelSummary);
+      scrollTargetIntoView(get('model-quadrant-detail'));
+      return;
+    }
+    const board = get('model-board');
+    const exists = [...(board?.children || [])].some(w => w.dataset?.model === modelName);
+    if (!exists && !modelsExpanded) {
+      modelsExpanded = true;
+      renderModelBoard(activeModelSummary, true);
+    } else {
+      syncExpandedModelRows();
+    }
+    const target = [...(get('model-board')?.children || [])].find(w => w.dataset?.model === modelName);
+    if (target) scrollTargetIntoView(target);
+  }
+
+  function renderPkPreset(summary) {
+    const btn = get('model-pk-preset');
+    if (!btn) return;
+    const pair = pickPkPresetPair(summary);
+    if (!pair || pkModels.length >= 2) {
+      setHidden(btn, true);
+      delete btn.dataset.presetPair;
+      return;
+    }
+    if (!btn.dataset.presetBound) {
+      btn.dataset.presetBound = '1';
+      btn.addEventListener('click', () => {
+        if (!activeModelSummary) return;
+        const raw = btn.dataset.presetPair || '';
+        const parts = raw.split('|').filter(Boolean);
+        if (parts.length >= 2) {
+          pkModels = [parts[0], parts[1]];
+          syncPkUi(activeModelSummary);
+          scrollTargetIntoView(get('model-pk-tray'));
+        }
+      });
+    }
+    setHidden(btn, false);
+    if (pkModels.length === 1) {
+      const picked = pkModels[0];
+      const partner = pair[1].name !== picked ? pair[1] : pair[0];
+      btn.textContent = '与 ' + shortModelName(partner.name) + ' 快速对比 ↗';
+      btn.dataset.presetPair = picked + '|' + partner.name;
+      btn.title = picked + ' vs ' + partner.name;
+    } else {
+      btn.textContent = summary.pricingHidden ? '试比高频 vs 大体量 ↗' : '试比主力 vs 高性价比 ↗';
+      btn.dataset.presetPair = pair[0].name + '|' + pair[1].name;
+      btn.title = pair[0].name + ' vs ' + pair[1].name;
+    }
+  }
+
+  function renderModelRibbon(summary, filtered) {
+    const wrap = get('model-ribbon-wrap');
+    const ribbon = get('model-ribbon');
+    if (!wrap || !ribbon) return;
+    if (summary.rows.length <= 1 || !filtered.length) {
+      setHidden(wrap, true);
+      ribbon.replaceChildren();
+      get('model-ribbon-legend')?.replaceChildren();
+      put('model-ribbon-readout', '');
+      return;
+    }
+    const metric = getRibbonMetric(summary, filtered);
+    const namedPos = filtered
+      .filter(r => !r.isOther && metric.get(r) > 0)
+      .sort((a, b) => (metric.get(b) - metric.get(a)) || (b.tokens - a.tokens) || (b.sessions - a.sessions));
+    const otherRows = filtered.filter(r => r.isOther && metric.get(r) > 0);
+    const total = namedPos.reduce((s, r) => s + metric.get(r), 0) + otherRows.reduce((s, r) => s + metric.get(r), 0);
+
+    if (!(total > 0) || (namedPos.length === 0 && otherRows.length === 0)) {
+      setHidden(wrap, true);
+      ribbon.replaceChildren();
+      get('model-ribbon-legend')?.replaceChildren();
+      put('model-ribbon-readout', '');
+      return;
+    }
+
+    setHidden(wrap, false);
+    const segments = [];
+    const needOtherBucket = namedPos.length > 7 || (namedPos.length > 6 && otherRows.length > 0) || (namedPos.length > 0 && otherRows.length > 0);
+    const topSlice = needOtherBucket ? namedPos.slice(0, 6) : namedPos;
+    const restSlice = needOtherBucket ? namedPos.slice(6) : [];
+    const restVal = restSlice.reduce((s, r) => s + metric.get(r), 0) + otherRows.reduce((s, r) => s + metric.get(r), 0);
+
+    topSlice.forEach((row, idx) => {
+      segments.push({
+        idx,
+        isOther: false,
+        row,
+        label: row.name,
+        shortLabel: shortModelName(row.name),
+        value: metric.get(row)
+      });
+    });
+    if (restVal > 0) {
+      const restCount = (otherRows.length > 0 && modelFamilyFilter === 'all')
+        ? Math.max(restSlice.length + otherRows.length, summary.namedCount - topSlice.length)
+        : (restSlice.length + otherRows.length);
+      segments.push({
+        idx: -1,
+        isOther: true,
+        row: null,
+        label: '其余 ' + restCount + ' 款',
+        shortLabel: '其余 ' + restCount + ' 款',
+        value: restVal
+      });
+    }
+
+    const leader = segments[0];
+    const leaderShare = pctShare(leader.value, total);
+    ribbonDefaultReadout = metric.label + ' · 居首 ' + leader.label + ' 占 ' + leaderShare + '（' + metric.fmt(leader.value, leader.row) + '）';
+    put('model-ribbon-readout', ribbonDefaultReadout);
+    ribbon.dataset.metric = metric.key;
+    delete ribbon.dataset.ribbonHover;
+    ribbon.replaceChildren();
+
+    let legend = get('model-ribbon-legend') || (wrap.querySelectorAll?.('.model-ribbon-legend') || [])[0];
+    if (!legend) {
+      legend = el('div', 'model-ribbon-legend');
+      legend.id = 'model-ribbon-legend';
+      legend.setAttribute('aria-hidden', 'true');
+      wrap.append(legend);
+    }
+    legend.replaceChildren();
+
+    for (const seg of segments) {
+      const shareStr = pctShare(seg.value, total);
+      const shareRatio = (seg.value * 100) / total;
+      const btn = el('button', seg.isOther ? 'model-ribbon-seg is-other' : 'model-ribbon-seg');
+      btn.type = 'button';
+      btn.style.flexGrow = String(seg.value);
+      btn.style.setProperty('--seg-share', shareRatio.toFixed(2) + '%');
+      btn.dataset.share = shareStr;
+      if (seg.isOther) {
+        btn.dataset.segOther = 'true';
+        btn.setAttribute('aria-label', seg.label + '：' + metric.label + '合计占 ' + shareStr + '（' + metric.fmt(seg.value, null) + '），点击展开全部列表');
+        btn.title = seg.label + ' · ' + shareStr + '（' + metric.fmt(seg.value, null) + '）';
+      } else {
+        btn.dataset.segIdx = String(seg.idx);
+        btn.dataset.modelHover = seg.row.name;
+        btn.dataset.model = seg.row.name;
+        btn.setAttribute('aria-label', seg.row.name + '：' + metric.label + '占 ' + shareStr + '（' + metric.fmt(seg.value, seg.row) + '），点击展开剖析');
+        btn.title = seg.row.name + ' · ' + shareStr + '（' + metric.fmt(seg.value, seg.row) + '）';
+      }
+
+      const hoverText = seg.isOther
+        ? metric.label + ' · ' + seg.label + ' 合计占 ' + shareStr + '（' + metric.fmt(seg.value, null) + '）· 点击展开全部'
+        : metric.label + ' · ' + seg.row.name + ' 占 ' + shareStr + '（' + metric.fmt(seg.value, seg.row) + '）· 点击展开剖析';
+      const hoverKey = seg.isOther ? '' : seg.row.name;
+
+      btn.addEventListener('mouseenter', () => setRibbonHoverState(hoverKey, hoverText));
+      btn.addEventListener('mouseleave', () => setRibbonHoverState('', ''));
+      btn.addEventListener('focus', () => setRibbonHoverState(hoverKey, hoverText));
+      btn.addEventListener('blur', () => setRibbonHoverState('', ''));
+      btn.addEventListener('click', () => {
+        if (!activeModelSummary) return;
+        if (seg.isOther) {
+          if (modelViewMode === 'quadrant') modelViewMode = 'list';
+          modelsExpanded = true;
+          renderModelBoard(activeModelSummary, true);
+          scrollTargetIntoView(get('model-board'));
+        } else {
+          focusAndOpenModel(seg.row.name);
+        }
+      });
+      ribbon.append(btn);
+
+      const keyItem = el('span', seg.isOther ? 'model-ribbon-key is-other' : 'model-ribbon-key');
+      if (!seg.isOther) {
+        keyItem.dataset.segIdx = String(seg.idx);
+        keyItem.dataset.model = seg.row.name;
+      }
+      const dot = el('i', seg.isOther ? 'model-ribbon-dot is-other' : 'model-ribbon-dot');
+      if (!seg.isOther) dot.dataset.segIdx = String(seg.idx);
+      keyItem.append(dot, el('span', 'model-ribbon-key-name', seg.shortLabel), el('span', 'model-ribbon-key-pct', shareStr));
+      legend.append(keyItem);
+    }
+
+    renderPkPreset(summary);
+  }
+
+  function renderModelPkTray(summary) {
+    const tray = get('model-pk-tray');
+    if (!tray) return;
+    const rowMap = new Map(summary.rows.filter(r => !r.isOther).map(r => [r.name, r]));
+    pkModels = pkModels.filter(name => rowMap.has(name)).slice(0, 3);
+    const pkRows = pkModels.map(name => rowMap.get(name));
+    if (pkRows.length < 2) {
+      setHidden(tray, true);
+      tray.replaceChildren();
+      return;
+    }
+
+    setHidden(tray, false);
+    const hideCost = Boolean(summary.pricingHidden);
+    const isNoCache = !hideCost && costCompareMode === 'nocache' && summary.totalCacheSavedUsd > 0;
+    const swap = !hideCost ? computeModelSwap(pkRows[0], pkRows[1], summary, isNoCache) : null;
+    tray.replaceChildren();
+
+    const head = el('div', 'model-pk-head');
+    const headLeft = el('div', 'model-pk-head-left');
+    headLeft.append(
+      el('span', 'model-pk-eyebrow', 'MODEL PK · 模型横向对比'),
+      el('span', 'model-pk-count', '已选 ' + pkRows.length + ' / 3 款')
+    );
+    const headActions = el('div', 'model-pk-actions');
+    const clearBtn = el('button', 'text-button model-pk-action', '清空对比');
+    clearBtn.type = 'button';
+    clearBtn.dataset.pkClear = '1';
+    clearBtn.addEventListener('click', () => {
+      if (!activeModelSummary) return;
+      pkModels = [];
+      syncPkUi(activeModelSummary);
+    });
+    headActions.append(clearBtn);
+    head.append(headLeft, headActions);
+    tray.append(head);
+
+    const pricedPaid = pkRows.filter(r => !r.free && r.rate?.matched && r.rate.inputPerM > 0);
+    const minInputPerM = pricedPaid.length ? Math.min(...pricedPaid.map(r => r.rate.inputPerM)) : 0;
+    const hasRowHit = pkRows.some(r => r.cacheHitRate !== null);
+    const slots = ['A', 'B', 'C'];
+
+    const grid = el('div', 'model-pk-grid');
+    grid.dataset.cols = String(pkRows.length);
+
+    pkRows.forEach((row, idx) => {
+      const col = el('div', 'model-pk-col');
+      col.dataset.pkCol = row.name;
+
+      const colHead = el('div', 'model-pk-col-head');
+      colHead.append(el('span', 'model-pk-slot', slots[idx] || String(idx + 1)));
+      const idWrap = el('div', 'model-pk-id');
+      idWrap.append(el('strong', 'model-pk-name', row.name));
+      const metaParts = [];
+      if (row.family && row.family !== 'Other') metaParts.push(row.family);
+      if (row.free) metaParts.push('免费档');
+      if (metaParts.length) idWrap.append(el('span', 'model-pk-family', metaParts.join(' · ')));
+      const rmBtn = el('button', 'text-button model-pk-remove', '移除');
+      rmBtn.type = 'button';
+      rmBtn.dataset.pkRemove = row.name;
+      rmBtn.setAttribute('aria-label', '移出模型对比：' + row.name);
+      rmBtn.addEventListener('click', () => {
+        if (!activeModelSummary) return;
+        togglePkModel(row.name);
+      });
+      colHead.append(idWrap, rmBtn);
+      col.append(colHead);
+
+      const dl = el('dl', 'model-pk-kv');
+      const addRow = (k, valNodeOrText, cls) => {
+        const pair = el('div', cls ? 'model-pk-kv-item ' + cls : 'model-pk-kv-item');
+        pair.append(el('dt', '', k));
+        const dd = document.createElement('dd');
+        if (typeof valNodeOrText === 'string') dd.textContent = valNodeOrText;
+        else dd.append(valNodeOrText);
+        pair.append(dd);
+        dl.append(pair);
+      };
+
+      if (!hideCost) {
+        const priceWrap = document.createElement('span');
+        if (row.free && !row.rate.inputPerM && !row.rate.outputPerM) {
+          priceWrap.textContent = '$0（官方免费档）';
+        } else if (row.rate.matched) {
+          priceWrap.append(document.createTextNode(
+            '$' + trimRate(row.rate.inputPerM) + ' / $' + trimRate(row.rate.outputPerM) + ' / $' + trimRate(row.rate.cacheReadPerM)
+          ));
+          if (row.free) {
+            priceWrap.append(el('span', 'model-pk-mult is-base', ' 免费档'));
+          } else if (minInputPerM > 0 && row.rate.inputPerM > 0) {
+            const mult = row.rate.inputPerM / minInputPerM;
+            if (mult >= 1.05) {
+              const multLabel = (mult >= 10 ? mult.toFixed(1) : Number(mult.toFixed(2))) + '×';
+              priceWrap.append(el('span', 'model-pk-mult', ' ' + multLabel));
+            } else if (pricedPaid.length >= 2) {
+              priceWrap.append(el('span', 'model-pk-mult is-base', ' 1× 基准'));
+            }
+          }
+        } else {
+          priceWrap.textContent = '未收录单价';
+        }
+        addRow('单价 (入/出/缓)', priceWrap, 'is-price');
+      }
+
+      addRow('会话数', row.sessions > 0 ? fmt(row.sessions) + ' 场' : '—');
+      addRow('累计 Token', row.tokens > 0 ? tokens(row.tokens) : '—');
+      addRow('场均 Token', row.sessions > 0 && row.tokens > 0 ? tokens(row.tokens / row.sessions) + ' / 场' : '—');
+      if (hasRowHit) {
+        addRow('缓存命中率', row.cacheHitRate !== null ? fmtHitRate(row.cacheHitRate) : '按样本估算');
+      }
+      if (!hideCost) {
+        const costLabel = isNoCache ? '无缓存全价' : '等价花费';
+        if (row.free) {
+          addRow(costLabel, '$0（免费档）', 'is-cost');
+        } else {
+          const usdVal = isNoCache ? row.noCacheUsd : row.actualUsd;
+          const cnyVal = isNoCache ? row.noCacheCny : row.actualCny;
+          addRow(costLabel, usdVal > 0 ? fmtUsd(usdVal) + ' · 约 ' + fmtCny(cnyVal) : '—', 'is-cost');
+        }
+      }
+
+      col.append(dl);
+      grid.append(col);
+    });
+    tray.append(grid);
+
+    if (!hideCost && swap) {
+      const swapBox = el('div', 'model-pk-swap');
+      swapBox.id = 'model-pk-swap';
+      const swapHead = el('div', 'model-pk-swap-head');
+      const swapText = el('p', 'model-pk-swap-text');
+      const modeName = isNoCache ? '无缓存全价' : '等价花费';
+      swapText.append(
+        document.createTextNode('假如把 '),
+        el('strong', 'pk-model-a', swap.srcModel),
+        document.createTextNode(' 的 '),
+        el('strong', '', tokens(swap.tokens)),
+        document.createTextNode(' Token 换给 '),
+        el('strong', 'pk-model-b', swap.dstModel),
+        document.createTextNode(' 跑：' + modeName + '将从 '),
+        el('strong', '', fmtUsd(swap.srcCostUsd)),
+        document.createTextNode(' 变为 '),
+        el('strong', '', fmtUsd(swap.dstCostUsd)),
+        document.createTextNode('（'),
+        el('strong', 'pk-swap-delta' + (swap.isSaving ? ' is-saving' : swap.isIncrease ? ' is-increase' : ''), swap.deltaLabel),
+        document.createTextNode('）')
+      );
+      const swapDirBtn = el('button', 'text-button model-pk-action model-pk-swap-btn', '⇄ 互换方向');
+      swapDirBtn.type = 'button';
+      swapDirBtn.dataset.pkSwap = '1';
+      swapDirBtn.addEventListener('click', () => {
+        if (!activeModelSummary || pkModels.length < 2) return;
+        const first = pkModels[0];
+        pkModels[0] = pkModels[1];
+        pkModels[1] = first;
+        syncPkUi(activeModelSummary);
+      });
+      swapHead.append(swapText, swapDirBtn);
+
+      const maxBar = Math.max(swap.srcCostUsd, swap.dstCostUsd, 0.01);
+      const bars = el('div', 'pk-swap-bars');
+      bars.setAttribute('aria-hidden', 'true');
+      const makeSwapBar = (label, usd, cls) => {
+        const row = el('div', 'pk-swap-bar-row');
+        const track = el('span', 'pk-swap-track');
+        const fill = el('i', cls);
+        const w = usd > 0 ? Math.max(1.2, (usd / maxBar) * 100) : 0;
+        fill.style.setProperty('--bar-width', w.toFixed(2) + '%');
+        track.append(fill);
+        row.append(el('span', 'pk-swap-bar-name', shortModelName(label)), track, el('span', 'pk-swap-bar-val', fmtUsd(usd)));
+        return row;
+      };
+      bars.append(
+        makeSwapBar(swap.srcModel, swap.srcCostUsd, 'pk-swap-fill is-src'),
+        makeSwapBar(swap.dstModel, swap.dstCostUsd, 'pk-swap-fill ' + (swap.isSaving ? 'is-saving' : 'is-increase'))
+      );
+
+      swapBox.append(swapHead, bars);
+      tray.append(swapBox);
+    }
+  }
+
+  function syncPkUi(summary) {
+    renderModelPkTray(summary);
+    renderPkPreset(summary);
+    const selectedSet = new Set(pkModels);
+    const board = get('model-board');
+    if (board) {
+      for (const btn of board.querySelectorAll?.('.model-pk-btn') || []) {
+        const name = btn.dataset?.pkModel || '';
+        const on = selectedSet.has(name);
+        btn.setAttribute('aria-pressed', String(on));
+        btn.textContent = on ? '已选' : '对比';
+        btn.setAttribute('aria-label', (on ? '移出模型对比：' : '加入模型对比：') + name);
+      }
+    }
+    const qDetail = get('model-quadrant-detail');
+    if (qDetail) {
+      for (const btn of qDetail.querySelectorAll?.('.model-pk-btn') || []) {
+        const name = btn.dataset?.pkModel || '';
+        const on = selectedSet.has(name);
+        btn.setAttribute('aria-pressed', String(on));
+        btn.textContent = on ? '已选对比' : '加入对比';
+      }
+    }
+  }
+
+  function togglePkModel(modelName) {
+    if (!activeModelSummary || !modelName) return;
+    const idx = pkModels.indexOf(modelName);
+    if (idx !== -1) {
+      pkModels.splice(idx, 1);
+    } else {
+      if (pkModels.length >= 3) pkModels.shift();
+      pkModels.push(modelName);
+    }
+    syncPkUi(activeModelSummary);
+  }
+
+  function computeQuadrantLayout(summary, opts = {}) {
+    const W = 920;
+    const H = 340;
+    const x0 = 78;
+    const x1 = 894;
+    const y0 = 24;
+    const y1 = 302;
+    const allNamed = (summary?.rows || []).filter(r => !r.isOther && r.tokens > 0);
+    if (allNamed.length < 2) return null;
+
+    const hideCost = Boolean(summary.pricingHidden);
+    const isNoCache = !hideCost && Boolean(opts.isNoCache) && summary.totalCacheSavedUsd > 0;
+    const familyFilter = opts.familyFilter || 'all';
+    const selectedModel = opts.selectedModel || null;
+    const costOf = r => isNoCache ? posNum(r.noCacheUsd) : posNum(r.actualUsd);
+    const isFreePoint = r => !hideCost && (r.free || costOf(r) <= 0);
+    const paidRows = hideCost ? allNamed : allNamed.filter(r => !isFreePoint(r));
+    const freeRows = hideCost ? [] : allNamed.filter(r => isFreePoint(r));
+    const hasFreeLane = !hideCost && freeRows.length > 0;
+
+    const paidY0 = y0;
+    const paidY1 = hasFreeLane ? 236 : y1;
+    const laneDividerY = hasFreeLane ? 246 : null;
+    const freeLaneY = hasFreeLane ? 274 : null;
+
+    const minTok = Math.min(...allNamed.map(r => r.tokens));
+    const maxTok = Math.max(...allNamed.map(r => r.tokens));
+    let xMinLog = Math.log10(Math.max(1, minTok)) - 0.2;
+    let xMaxLog = Math.log10(Math.max(1, maxTok)) + 0.2;
+    if (xMaxLog - xMinLog < 1.2) {
+      const mid = (xMinLog + xMaxLog) / 2;
+      xMinLog = mid - 0.6;
+      xMaxLog = mid + 0.6;
+    }
+    const plotX0 = x0 + 28;
+    const plotX1 = x1 - 28;
+    const mapX = tok => plotX0 + ((Math.log10(Math.max(1, tok)) - xMinLog) / (xMaxLog - xMinLog)) * (plotX1 - plotX0);
+
+    const xTicks = [];
+    for (let e = Math.ceil(xMinLog); e <= Math.floor(xMaxLog); e++) {
+      const val = Math.pow(10, e);
+      xTicks.push({ val, x: mapX(val), label: formatAxisTokens(val) });
+    }
+    if (xTicks.length < 2) {
+      xTicks.length = 0;
+      xTicks.push(
+        { val: minTok, x: mapX(minTok), label: formatAxisTokens(minTok) },
+        { val: maxTok, x: mapX(maxTok), label: formatAxisTokens(maxTok) }
+      );
+    }
+
+    let yTicks = [];
+    let mapY = () => (paidY0 + paidY1) / 2;
+    if (hideCost) {
+      const sVals = allNamed.map(r => Math.max(1, r.sessions));
+      const minS = Math.min(...sVals);
+      const maxS = Math.max(...sVals);
+      let yMinLog = Math.log10(minS) - 0.18;
+      let yMaxLog = Math.log10(maxS) + 0.22;
+      if (yMaxLog - yMinLog < 1.0) {
+        const mid = (yMinLog + yMaxLog) / 2;
+        yMinLog = mid - 0.5;
+        yMaxLog = mid + 0.5;
+      }
+      const pY0 = paidY0 + 24;
+      const pY1 = paidY1 - 22;
+      mapY = v => pY1 - ((Math.log10(Math.max(1, v)) - yMinLog) / (yMaxLog - yMinLog)) * (pY1 - pY0);
+      for (let e = Math.ceil(yMinLog); e <= Math.floor(yMaxLog); e++) {
+        const val = Math.pow(10, e);
+        yTicks.push({ val, y: mapY(val), label: formatAxisSessions(val) });
+      }
+      if (yTicks.length < 2) {
+        yTicks = [
+          { val: minS, y: mapY(minS), label: formatAxisSessions(minS) },
+          { val: maxS, y: mapY(maxS), label: formatAxisSessions(maxS) }
+        ];
+      }
+    } else if (paidRows.length > 0) {
+      const cVals = paidRows.map(r => costOf(r));
+      const minC = Math.min(...cVals);
+      const maxC = Math.max(...cVals);
+      let yMinLog = Math.log10(Math.max(0.001, minC)) - 0.22;
+      let yMaxLog = Math.log10(Math.max(minC * 2, maxC)) + 0.22;
+      if (yMaxLog - yMinLog < 1.0) {
+        const mid = (yMinLog + yMaxLog) / 2;
+        yMinLog = mid - 0.5;
+        yMaxLog = mid + 0.5;
+      }
+      const pY0 = paidY0 + 22;
+      const pY1 = paidY1 - 18;
+      mapY = v => pY1 - ((Math.log10(Math.max(0.001, v)) - yMinLog) / (yMaxLog - yMinLog)) * (pY1 - pY0);
+      const allExps = [];
+      for (let e = Math.ceil(yMinLog); e <= Math.floor(yMaxLog); e++) allExps.push(e);
+      const step = allExps.length > 5 ? 2 : 1;
+      for (let i = 0; i < allExps.length; i += step) {
+        const val = Math.pow(10, allExps[i]);
+        yTicks.push({ val, y: mapY(val), label: formatAxisUsd(val) });
+      }
+      if (yTicks.length < 2) {
+        yTicks = [
+          { val: minC, y: mapY(minC), label: formatAxisUsd(minC) },
+          { val: maxC, y: mapY(maxC), label: formatAxisUsd(maxC) }
+        ];
+      }
+    }
+
+    const maxSess = Math.max(1, ...allNamed.map(r => r.sessions));
+    const matches = row => {
+      if (familyFilter === 'all') return true;
+      if (familyFilter === '__free__') return Boolean(row.free);
+      return (row.family || 'Other') === familyFilter;
+    };
+
+    const points = allNamed.map(row => {
+      const inFreeLane = isFreePoint(row);
+      const cx = mapX(row.tokens);
+      const cy = hideCost ? mapY(Math.max(1, row.sessions)) : (inFreeLane ? freeLaneY : mapY(costOf(row)));
+      const r = Math.max(7, Math.min(26, 7 + (Math.sqrt(Math.max(0, row.sessions)) / Math.sqrt(maxSess)) * 19));
+      const matchedFilter = matches(row);
+      let tier = 'value';
+      if (row.free) tier = 'free';
+      else if (hideCost) tier = (row.family === 'GPT' || row.family === 'Claude') ? 'value' : 'flagship';
+      else tier = (row.rate?.inputPerM >= 4 || costOf(row) >= 1000) ? 'flagship' : 'value';
+
+      return {
+        row,
+        name: row.name,
+        shortName: shortModelName(row.name),
+        cx: Number(cx.toFixed(1)),
+        cy: Number(cy.toFixed(1)),
+        r: Number(r.toFixed(1)),
+        inFreeLane,
+        matchedFilter,
+        tier,
+        costUsd: costOf(row)
+      };
+    });
+
+    const midX = Number(((x0 + x1) / 2).toFixed(1));
+    const midY = Number(((paidY0 + paidY1) / 2).toFixed(1));
+    const watermarks = hideCost
+      ? [
+          { x: x1 - 10, y: paidY0 + 16, anchor: 'end', text: '高频主力' },
+          { x: x1 - 10, y: paidY1 - 8, anchor: 'end', text: '单场长文重度' },
+          { x: x0 + 10, y: paidY0 + 16, anchor: 'start', text: '高频轻量' },
+          { x: x0 + 10, y: paidY1 - 8, anchor: 'start', text: '零星尝鲜' }
+        ]
+      : [
+          { x: x1 - 10, y: paidY0 + 16, anchor: 'end', text: '重炮攻坚' },
+          { x: x1 - 10, y: paidY1 - 8, anchor: 'end', text: '性价比主力' },
+          { x: x0 + 10, y: paidY0 + 16, anchor: 'start', text: '精锐点杀' },
+          { x: x0 + 10, y: paidY1 - 8, anchor: 'start', text: '免费 / 轻量高频' }
+        ];
+
+    // Collision-free smart labels for top 5-6 prominent matching bubbles
+    const matching = points.filter(p => p.matchedFilter);
+    const picked = [];
+    const seen = new Set();
+    const pickOne = pt => {
+      if (pt && !seen.has(pt.name) && picked.length < 6) {
+        seen.add(pt.name);
+        picked.push(pt);
+      }
+    };
+    if (selectedModel) pickOne(matching.find(p => p.name === selectedModel));
+    if (!hideCost) pickOne(matching.slice().sort((a, b) => (b.costUsd - a.costUsd) || (b.row.tokens - a.row.tokens))[0]);
+    pickOne(matching.slice().sort((a, b) => (b.row.tokens - a.row.tokens) || (b.row.sessions - a.row.sessions))[0]);
+    pickOne(matching.slice().sort((a, b) => (b.row.sessions - a.row.sessions) || (b.row.tokens - a.row.tokens))[0]);
+    if (!hideCost) {
+      pickOne(
+        matching
+          .filter(p => !p.row.free && p.row.rate?.matched && p.row.rate.inputPerM > 0 && p.row.rate.inputPerM <= 0.5)
+          .sort((a, b) => b.row.tokens - a.row.tokens)[0]
+      );
+    }
+    const byProminence = matching.slice().sort((a, b) => {
+      const sa = Math.log10(Math.max(10, a.row.tokens)) * 0.5 + Math.log10(a.row.sessions + 1) + (a.costUsd > 0 ? Math.log10(a.costUsd + 1) * 0.45 : 0);
+      const sb = Math.log10(Math.max(10, b.row.tokens)) * 0.5 + Math.log10(b.row.sessions + 1) + (b.costUsd > 0 ? Math.log10(b.costUsd + 1) * 0.45 : 0);
+      return sb - sa;
+    });
+    for (const pt of byProminence) {
+      if (picked.length >= 6) break;
+      pickOne(pt);
+    }
+
+    const occupied = watermarks.map(wm => {
+      const w = wm.text.length * 11 + 8;
+      const bx = wm.anchor === 'end' ? wm.x - w : wm.x;
+      return { x: bx, y: wm.y - 12, w, h: 15 };
+    });
+    const overlaps = (a, b, pad = 4) => !(
+      a.x + a.w + pad <= b.x ||
+      b.x + b.w + pad <= a.x ||
+      a.y + a.h + pad <= b.y ||
+      b.y + b.h + pad <= a.y
+    );
+
+    const hitsOtherBubble = (box, selfName) => matching.some(other => {
+      if (other.name === selfName) return false;
+      const nearX = Math.max(box.x, Math.min(other.cx, box.x + box.w));
+      const nearY = Math.max(box.y, Math.min(other.cy, box.y + box.h));
+      const dx = other.cx - nearX;
+      const dy = other.cy - nearY;
+      return dx * dx + dy * dy < (other.r + 3) * (other.r + 3);
+    });
+
+    const labels = [];
+    for (const pt of picked) {
+      const text = pt.shortName;
+      const w = Math.max(38, text.length * 6.8 + 8);
+      const h = 14;
+      const candidates = [
+        { x: pt.cx + pt.r + 6, y: pt.cy + 4, anchor: 'start', bx: pt.cx + pt.r + 6, by: pt.cy - 8 },
+        { x: pt.cx - pt.r - 6, y: pt.cy + 4, anchor: 'end', bx: pt.cx - pt.r - 6 - w, by: pt.cy - 8 },
+        { x: pt.cx, y: pt.cy - pt.r - 6, anchor: 'middle', bx: pt.cx - w / 2, by: pt.cy - pt.r - 18 },
+        { x: pt.cx, y: pt.cy + pt.r + 14, anchor: 'middle', bx: pt.cx - w / 2, by: pt.cy + pt.r + 2 },
+        { x: pt.cx + pt.r + 4, y: pt.cy - pt.r - 1, anchor: 'start', bx: pt.cx + pt.r + 4, by: pt.cy - pt.r - 13 },
+        { x: pt.cx - pt.r - 4, y: pt.cy - pt.r - 1, anchor: 'end', bx: pt.cx - pt.r - 4 - w, by: pt.cy - pt.r - 13 }
+      ];
+      const yMaxLimit = pt.inFreeLane ? y1 - 2 : paidY1 - 2;
+      const yMinLimit = pt.inFreeLane ? (laneDividerY || y0) + 2 : paidY0 + 2;
+
+      const valid = [];
+      for (const c of candidates) {
+        const box = { x: c.bx, y: c.by, w, h };
+        if (box.x < x0 + 2 || box.x + box.w > x1 - 2) continue;
+        if (box.y < yMinLimit || box.y + box.h > yMaxLimit) continue;
+        if (occupied.some(o => overlaps(box, o, 4))) continue;
+        valid.push({ c, box, clearOfBubbles: !hitsOtherBubble(box, pt.name) });
+      }
+      const chosen = valid.find(v => v.clearOfBubbles) || valid[0] || null;
+      if (chosen) {
+        labels.push({
+          model: pt.name,
+          text,
+          x: Number(chosen.c.x.toFixed(1)),
+          y: Number(chosen.c.y.toFixed(1)),
+          anchor: chosen.c.anchor,
+          bbox: chosen.box
+        });
+        occupied.push(chosen.box);
+      }
+    }
+
+    return {
+      width: W,
+      height: H,
+      plot: { x0, x1, y0, y1, paidY0, paidY1, laneDividerY, freeLaneY, midX, midY },
+      hideCost,
+      isNoCache,
+      hasFreeLane,
+      xAxisTitle: 'Token 额度（对数刻度）',
+      yAxisTitle: hideCost ? '会话数' : (isNoCache ? '无缓存全价' : '等价花费'),
+      xTicks,
+      yTicks,
+      watermarks,
+      points,
+      labels
+    };
+  }
+
+  function formatQuadrantReadout(row, summary, hideCost, isNoCache) {
+    if (!row) return '';
+    const parts = [row.name];
+    if (row.sessions > 0) parts.push(fmt(row.sessions) + ' 场');
+    if (row.tokens > 0) parts.push(tokens(row.tokens) + ' Token');
+    if (!hideCost) {
+      if (row.free) {
+        parts.push('$0 免费档');
+      } else {
+        const usd = isNoCache ? row.noCacheUsd : row.actualUsd;
+        if (usd > 0) parts.push((isNoCache ? '无缓存 ' : '') + fmtUsd(usd));
+        if (!isNoCache && row.cacheSavedUsd > 0) parts.push('缓存省 ' + fmtUsd(row.cacheSavedUsd));
+      }
+    }
+    parts.push(expandedModelName === row.name ? '已展开剖析' : '点击气泡展开剖析');
+    return parts.join(' · ');
+  }
+
+  function renderQuadrantDetail(summary) {
+    const detail = get('model-quadrant-detail');
+    if (!detail) return;
+    if (!expandedModelName) {
+      setHidden(detail, true);
+      detail.replaceChildren();
+      return;
+    }
+    const row = summary.rows.find(r => !r.isOther && r.name === expandedModelName);
+    if (!row) {
+      setHidden(detail, true);
+      detail.replaceChildren();
+      return;
+    }
+    const hideCost = Boolean(summary.pricingHidden);
+    setHidden(detail, false);
+    detail.replaceChildren();
+
+    const bar = el('div', 'model-quadrant-detail-head');
+    const titleWrap = el('div', 'model-quadrant-detail-title');
+    titleWrap.append(el('strong', 'model-name', row.name));
+    if (row.family && row.family !== 'Other') titleWrap.append(el('span', 'model-family', row.family));
+    if (row.free) titleWrap.append(el('span', 'model-tag', '免费档'));
+
+    const actions = el('div', 'model-quadrant-detail-actions');
+    const isPk = pkModels.includes(row.name);
+    const pkBtn = el('button', 'text-button model-pk-btn', isPk ? '已选对比' : '加入对比');
+    pkBtn.type = 'button';
+    pkBtn.dataset.pkModel = row.name;
+    pkBtn.setAttribute('aria-pressed', String(isPk));
+    pkBtn.addEventListener('click', () => togglePkModel(row.name));
+
+    const closeBtn = el('button', 'text-button model-quadrant-close', '收起 ×');
+    closeBtn.type = 'button';
+    closeBtn.addEventListener('click', () => {
+      expandedModelName = null;
+      if (activeModelSummary) renderModelQuadrant(activeModelSummary);
+    });
+
+    actions.append(pkBtn, closeBtn);
+    bar.append(titleWrap, actions);
+    const drawer = buildModelDrawer(row, summary, hideCost, 'model-quadrant-drawer');
+    drawer.hidden = false;
+    detail.append(bar, drawer);
+  }
+
+  function renderModelQuadrant(summary) {
+    const wrap = get('model-quadrant-wrap');
+    const svg = get('model-quadrant');
+    const detail = get('model-quadrant-detail');
+    const legend = get('model-quadrant-legend');
+    if (!wrap || !svg) return;
+
+    if (modelViewMode !== 'quadrant') {
+      setHidden(wrap, true);
+      svg.replaceChildren();
+      if (detail) {
+        setHidden(detail, true);
+        detail.replaceChildren();
+      }
+      return;
+    }
+
+    const hideCost = Boolean(summary.pricingHidden);
+    const isNoCache = !hideCost && costCompareMode === 'nocache' && summary.totalCacheSavedUsd > 0;
+    const layout = computeQuadrantLayout(summary, {
+      familyFilter: modelFamilyFilter,
+      isNoCache,
+      selectedModel: expandedModelName
+    });
+    if (!layout) {
+      setHidden(wrap, true);
+      svg.replaceChildren();
+      return;
+    }
+
+    setHidden(wrap, false);
+    svg.setAttribute('viewBox', '0 0 ' + layout.width + ' ' + layout.height);
+    svg.setAttribute(
+      'aria-label',
+      '模型效能象限图谱：横轴 ' + layout.xAxisTitle + '，纵轴 ' + layout.yAxisTitle + '，气泡面积表示会话数'
+    );
+
+    if (legend) {
+      legend.replaceChildren();
+      const items = hideCost
+        ? [
+            { tier: 'value', text: '主力家族' },
+            { tier: 'flagship', text: '多元生态' },
+            { tier: 'free', text: '免费档' }
+          ]
+        : [
+            { tier: 'flagship', text: '旗舰重炮' },
+            { tier: 'value', text: '高性价比付费' },
+            { tier: 'free', text: '$0 免费档' }
+          ];
+      for (const it of items) {
+        const chip = el('span', 'quad-legend-item');
+        const dot = el('i', 'quad-legend-dot is-' + it.tier);
+        chip.append(dot, document.createTextNode(it.text));
+        legend.append(chip);
+      }
+      legend.append(el('span', 'quad-legend-size', '气泡大小 = 会话数'));
+    }
+
+    const matchingPts = layout.points.filter(p => p.matchedFilter);
+    if (expandedModelName && !matchingPts.some(p => p.name === expandedModelName)) {
+      expandedModelName = null;
+    }
+    const defaultPt = (expandedModelName && matchingPts.find(p => p.name === expandedModelName)) ||
+      matchingPts.slice().sort((a, b) => (hideCost ? (b.row.tokens - a.row.tokens) : (b.costUsd - a.costUsd)) || (b.row.sessions - a.row.sessions))[0] ||
+      layout.points[0];
+    quadrantDefaultReadout = formatQuadrantReadout(defaultPt?.row, summary, hideCost, isNoCache);
+    put('model-quadrant-readout', quadrantDefaultReadout);
+
+    const { x0, x1, y0, y1, paidY0, paidY1, laneDividerY, freeLaneY, midX, midY } = layout.plot;
+    const rootG = svgEl('g', { 'font-family': 'Inter, "PingFang SC", sans-serif' });
+
+    // 1. Gridlines & axes
+    const gridG = svgEl('g', { class: 'quad-grid', 'aria-hidden': 'true' });
+    for (const xt of layout.xTicks) {
+      gridG.append(
+        svgEl('line', { x1: xt.x.toFixed(1), y1: y0, x2: xt.x.toFixed(1), y2: y1, stroke: 'var(--selected)', 'stroke-width': 1, class: 'quad-grid-line' }),
+        svgEl('text', { x: xt.x.toFixed(1), y: y1 + 16, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': 11, class: 'quad-axis-tick' }, xt.label)
+      );
+    }
+    for (const yt of layout.yTicks) {
+      gridG.append(
+        svgEl('line', { x1: x0, y1: yt.y.toFixed(1), x2: x1, y2: yt.y.toFixed(1), stroke: 'var(--selected)', 'stroke-width': 1, class: 'quad-grid-line' }),
+        svgEl('text', { x: x0 - 8, y: (yt.y + 4).toFixed(1), 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': 11, class: 'quad-axis-tick' }, yt.label)
+      );
+    }
+    // Quadrant mid dividers
+    gridG.append(
+      svgEl('line', { x1: midX, y1: paidY0, x2: midX, y2: paidY1, stroke: 'var(--muted)', 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: '0.32', class: 'quad-mid-line' }),
+      svgEl('line', { x1: x0, y1: midY, x2: x1, y2: midY, stroke: 'var(--muted)', 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: '0.32', class: 'quad-mid-line' })
+    );
+    // Dedicated $0 free lane
+    if (layout.hasFreeLane) {
+      gridG.append(
+        svgEl('rect', { x: x0, y: laneDividerY, width: x1 - x0, height: y1 - laneDividerY, rx: 2, fill: 'var(--surface)', class: 'quad-free-lane' }),
+        svgEl('line', { x1: x0, y1: laneDividerY, x2: x1, y2: laneDividerY, stroke: 'var(--aqua)', 'stroke-width': 1, 'stroke-dasharray': '5 3', opacity: '0.65', class: 'quad-free-divider' }),
+        svgEl('text', { x: x0 - 8, y: freeLaneY + 4, 'text-anchor': 'end', fill: 'var(--aqua)', 'font-size': 11, 'font-weight': 620, class: 'quad-axis-tick is-free-lane' }, '$0 免费档')
+      );
+    }
+    // Axis titles & baseline
+    gridG.append(
+      svgEl('line', { x1: x0, y1: y1, x2: x1, y2: y1, stroke: 'var(--selected)', 'stroke-width': 1.2, class: 'quad-axis-base' }),
+      svgEl('text', { x: x1, y: layout.height - 6, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': 10.5, 'font-weight': 580, class: 'quad-axis-title' }, layout.xAxisTitle + ' →'),
+      svgEl('text', { x: x0, y: 14, 'text-anchor': 'start', fill: 'var(--muted)', 'font-size': 10.5, 'font-weight': 580, class: 'quad-axis-title' }, '↑ ' + layout.yAxisTitle)
+    );
+    // 4 quadrant watermarks
+    for (const wm of layout.watermarks) {
+      gridG.append(svgEl('text', { x: wm.x, y: wm.y, 'text-anchor': wm.anchor, fill: 'var(--muted)', 'font-size': 11, 'font-weight': 600, opacity: '0.58', class: 'quad-watermark' }, wm.text));
+    }
+    rootG.append(gridG);
+
+    // 2. Bubbles (dimmed first, then matching largest-to-smallest, selected last)
+    const orderedPts = layout.points.slice().sort((a, b) => {
+      if (a.matchedFilter !== b.matchedFilter) return a.matchedFilter ? 1 : -1;
+      const aSel = a.name === expandedModelName ? 1 : 0;
+      const bSel = b.name === expandedModelName ? 1 : 0;
+      if (aSel !== bSel) return aSel - bSel;
+      return b.r - a.r;
+    });
+
+    const tierColor = tier => tier === 'free' ? 'var(--aqua)' : tier === 'flagship' ? 'var(--orchid)' : 'var(--violet)';
+    const bubblesG = svgEl('g', { class: 'quad-bubbles' });
+    for (const pt of orderedPts) {
+      const isSelected = Boolean(expandedModelName && pt.name === expandedModelName);
+      const cls = 'quad-node is-' + pt.tier +
+        (pt.matchedFilter ? '' : ' is-dimmed') +
+        (isSelected ? ' is-selected' : '');
+      const attrs = {
+        class: cls,
+        'data-model': pt.name,
+        'data-tier': pt.tier
+      };
+      if (pt.matchedFilter) {
+        attrs.role = 'button';
+        attrs.tabindex = '0';
+        attrs['aria-pressed'] = String(isSelected);
+        attrs['aria-label'] = formatQuadrantReadout(pt.row, summary, hideCost, isNoCache);
+      } else {
+        attrs['aria-hidden'] = 'true';
+        attrs.opacity = '0.14';
+      }
+      const fillCol = tierColor(pt.tier);
+      const g = svgEl('g', attrs);
+      g.append(
+        svgEl('circle', { cx: pt.cx, cy: pt.cy, r: Math.max(pt.r, 14), fill: 'transparent', class: 'quad-hit' }),
+        svgEl('circle', { cx: pt.cx, cy: pt.cy, r: pt.r, fill: fillCol, 'fill-opacity': isSelected ? '0.88' : '0.72', stroke: fillCol, 'stroke-width': isSelected ? 2 : 1.4, class: 'quad-bubble is-' + pt.tier })
+      );
+      if (isSelected) {
+        g.append(svgEl('circle', { cx: pt.cx, cy: pt.cy, r: (pt.r + 3.5).toFixed(1), fill: 'none', stroke: 'var(--heading)', 'stroke-width': 1.6, class: 'quad-select-ring' }));
+      }
+
+      if (pt.matchedFilter) {
+        const hoverText = formatQuadrantReadout(pt.row, summary, hideCost, isNoCache);
+        const onEnter = () => {
+          g.classList.add('is-hovered');
+          put('model-quadrant-readout', hoverText);
+        };
+        const onLeave = () => {
+          g.classList.remove('is-hovered');
+          put('model-quadrant-readout', quadrantDefaultReadout);
+        };
+        const onActivate = () => {
+          if (!activeModelSummary) return;
+          expandedModelName = expandedModelName === pt.name ? null : pt.name;
+          renderModelQuadrant(activeModelSummary);
+        };
+        g.addEventListener('mouseenter', onEnter);
+        g.addEventListener('mouseleave', onLeave);
+        g.addEventListener('focus', onEnter);
+        g.addEventListener('blur', onLeave);
+        g.addEventListener('click', onActivate);
+        g.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onActivate();
+          }
+        });
+      }
+      bubblesG.append(g);
+    }
+    rootG.append(bubblesG);
+
+    // 3. Smart collision-free labels
+    const labelsG = svgEl('g', { class: 'quad-labels', 'aria-hidden': 'true' });
+    for (const lbl of layout.labels) {
+      labelsG.append(svgEl('text', {
+        x: lbl.x,
+        y: lbl.y,
+        'text-anchor': lbl.anchor,
+        fill: 'var(--heading)',
+        'font-size': 11,
+        'font-weight': lbl.model === expandedModelName ? 700 : 600,
+        class: 'quad-label' + (lbl.model === expandedModelName ? ' is-selected' : '')
+      }, lbl.text));
+    }
+    rootG.append(labelsG);
+
+    svg.replaceChildren(rootG);
+    renderQuadrantDetail(summary);
+  }
+
+  function setModelView(mode) {
+    if (!activeModelSummary) return;
+    const plotEligible = activeModelSummary.rows.filter(r => !r.isOther && r.tokens > 0).length;
+    const next = mode === 'quadrant' && plotEligible >= 2 ? 'quadrant' : 'list';
+    if (modelViewMode === next) return;
+    modelViewMode = next;
+    renderModelBoard(activeModelSummary, modelsExpanded);
   }
 
   function getFilteredSortedRows(summary) {
@@ -1016,6 +2229,8 @@
     if (!controls) return;
     if (summary.rows.length <= 1) {
       controls.hidden = true;
+      setHidden(get('model-view-toggle'), true);
+      setHidden(get('model-pk-preset'), true);
       return;
     }
     controls.hidden = false;
@@ -1088,6 +2303,22 @@
       } else {
         delete familyGroup.dataset.sig;
         familyGroup.replaceChildren();
+      }
+    }
+
+    const viewToggle = get('model-view-toggle');
+    if (viewToggle) {
+      const plotEligible = summary.rows.filter(r => !r.isOther && r.tokens > 0).length;
+      const showViewToggle = plotEligible >= 2;
+      setHidden(viewToggle, !showViewToggle);
+      if (showViewToggle) {
+        for (const btn of viewToggle.children || []) {
+          if (!btn.dataset?.viewBound) {
+            btn.dataset.viewBound = '1';
+            btn.addEventListener('click', () => setModelView(btn.dataset.modelView));
+          }
+          btn.setAttribute('aria-pressed', String(btn.dataset?.modelView === modelViewMode));
+        }
       }
     }
 
@@ -1264,6 +2495,36 @@
     }
 
     drawer.append(grid);
+
+    // X-Ray Word Cross-Link footer when active report's wordTraces include this model
+    if (!row.isOther && active) {
+      const matchedWords = findModelTraceWords(active, row.name);
+      if (matchedWords.length) {
+        const xrayBar = el('div', 'drawer-xray-bar');
+        xrayBar.append(el('span', 'drawer-xray-label', '高频关联词条'));
+        const wordList = el('div', 'drawer-xray-words');
+        for (const hit of matchedWords) {
+          const wBtn = el('button', 'text-button drawer-xray-word');
+          wBtn.type = 'button';
+          wBtn.dataset.xrayWord = hit.word;
+          wBtn.setAttribute('aria-label', '在词条穿透追踪中查看「' + hit.word + '」（' + row.name + ' 出现 ' + fmt(hit.modelCount) + ' 次）');
+          wBtn.append(
+            document.createTextNode('「' + hit.word + '」 '),
+            el('span', 'drawer-xray-count', fmt(hit.modelCount))
+          );
+          wBtn.addEventListener('click', () => jumpToXRayWord(hit.word));
+          wordList.append(wBtn);
+        }
+        const jumpBtn = el('button', 'text-button drawer-xray-jump', '在 X-Ray 追踪 ↑');
+        jumpBtn.type = 'button';
+        jumpBtn.dataset.xrayWord = matchedWords[0].word;
+        jumpBtn.setAttribute('aria-label', '跳转词条穿透追踪，查看「' + matchedWords[0].word + '」');
+        jumpBtn.addEventListener('click', () => jumpToXRayWord(matchedWords[0].word));
+        xrayBar.append(wordList, jumpBtn);
+        drawer.append(xrayBar);
+      }
+    }
+
     return drawer;
   }
 
@@ -1274,9 +2535,14 @@
       const isOpen = Boolean(expandedModelName && wrap.dataset?.model === expandedModelName);
       if (wrap.dataset) wrap.dataset.expanded = String(isOpen);
       wrap.classList?.toggle('is-expanded', isOpen);
-      const toggleBtn = wrap.children?.[0];
-      const drawer = wrap.children?.[1];
-      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(isOpen));
+      const kids = [...(wrap.children || [])];
+      const toggleBtn = kids.find(c => c.classList?.contains('model-row-toggle')) || kids[0];
+      const drawer = kids.find(c => c.classList?.contains('model-drawer'));
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', String(isOpen));
+        const cue = toggleBtn.querySelectorAll?.('.model-expand-cue')?.[0];
+        if (cue) cue.textContent = isOpen ? '收起 ▴' : '剖析 ▾';
+      }
       if (drawer) drawer.hidden = !isOpen;
     }
   }
@@ -1296,15 +2562,21 @@
     if (!allRows.length) {
       wrap.hidden = true;
       hide('model-controls', true);
+      hide('model-view-toggle', true);
+      hide('model-ribbon-wrap', true);
+      hide('model-pk-tray', true);
+      hide('model-quadrant-wrap', true);
       return;
     }
     wrap.hidden = false;
     const hideCost = Boolean(summary.pricingHidden);
     const isNoCache = !hideCost && costCompareMode === 'nocache' && summary.totalCacheSavedUsd > 0;
+    const isQuad = modelViewMode === 'quadrant';
     wrap.classList.toggle('is-pricing-hidden', hideCost);
     wrap.classList.toggle('is-nocache-mode', isNoCache);
-    const headCols = wrap.querySelectorAll?.('.model-board-head > span') || [];
-    headCols.forEach((col, i) => { if (i >= 3) col.hidden = hideCost; });
+    wrap.classList.toggle('is-quadrant-view', isQuad);
+    const pricingHeads = wrap.querySelectorAll?.('.col-pricing') || [];
+    pricingHeads.forEach(col => { col.hidden = hideCost; });
     put('model-col-cost-head', isNoCache ? '无缓存全价' : '估算价值');
     board.replaceChildren();
 
@@ -1312,12 +2584,22 @@
     const shouldSlice = !expanded && modelFamilyFilter === 'all' && filtered.length > MODEL_PREVIEW_COUNT;
     const visible = shouldSlice ? filtered.slice(0, MODEL_PREVIEW_COUNT) : filtered;
     const totalItemized = allRows.filter(r => !r.isOther).length || allRows.length;
-    const visibleItemized = visible.filter(r => !r.isOther).length || visible.length;
+    const visibleItemized = isQuad
+      ? filtered.filter(r => !r.isOther).length
+      : (visible.filter(r => !r.isOther).length || visible.length);
     renderModelControls(summary, visibleItemized, totalItemized);
+    renderModelRibbon(summary, filtered);
+    renderModelPkTray(summary);
+    renderModelQuadrant(summary);
+
+    setHidden(get('model-board-head'), isQuad);
+    setHidden(board, isQuad);
+    setHidden(get('model-board-foot'), isQuad);
 
     const P = globalThis.WrappedPricing;
     const maxSessions = Math.max(1, ...filtered.map(row => row.sessions));
     const maxCostScale = Math.max(0.0001, ...filtered.map(row => Math.max(row.noCacheUsd, row.actualUsd)));
+    const pkSet = new Set(pkModels);
 
     visible.forEach((row, index) => {
       const isOpen = expandedModelName === row.name;
@@ -1342,9 +2624,9 @@
       if (row.family && row.family !== 'Other') nameLine.append(el('span', 'model-family', row.family));
       if (row.free) nameLine.append(el('span', 'model-tag', '免费档'));
       else if (!row.isOther && !row.matched && row.tokens > 0) nameLine.append(el('span', 'model-tag', '未收录定价'));
-      const chevron = el('span', 'model-chevron', '▾');
-      chevron.setAttribute('aria-hidden', 'true');
-      nameLine.append(chevron);
+      const expandCue = el('span', 'model-expand-cue', isOpen ? '收起 ▴' : '剖析 ▾');
+      expandCue.setAttribute('aria-hidden', 'true');
+      nameLine.append(expandCue);
       meta.append(nameLine);
       if (row.peakTokens > 0) {
         meta.append(el('span', 'model-sub', '单场峰值 ' + tokens(row.peakTokens) + ' Token'));
@@ -1459,12 +2741,25 @@
       item.append(cId, cSess, cTok, cUnit, cCost);
       const drawer = buildModelDrawer(row, summary, hideCost, drawerId);
       drawer.hidden = !isOpen;
-      rowWrap.append(item, drawer);
+      if (!row.isOther) {
+        const isPk = pkSet.has(row.name);
+        const pkBtn = el('button', 'text-button model-pk-btn', isPk ? '已选' : '对比');
+        pkBtn.type = 'button';
+        pkBtn.dataset.pkModel = row.name;
+        pkBtn.setAttribute('aria-pressed', String(isPk));
+        pkBtn.setAttribute('aria-label', (isPk ? '移出模型对比：' : '加入模型对比：') + row.name);
+        pkBtn.addEventListener('click', () => togglePkModel(row.name));
+        rowWrap.append(item, pkBtn, drawer);
+      } else {
+        const spacer = el('span', 'model-pk-spacer');
+        spacer.setAttribute('aria-hidden', 'true');
+        rowWrap.append(item, spacer, drawer);
+      }
       board.append(rowWrap);
     });
 
     if (toggle) {
-      const hasMore = modelFamilyFilter === 'all' && filtered.length > MODEL_PREVIEW_COUNT;
+      const hasMore = !isQuad && modelFamilyFilter === 'all' && filtered.length > MODEL_PREVIEW_COUNT;
       toggle.hidden = !hasMore;
       toggle.setAttribute('aria-expanded', String(expanded));
       const hasOther = filtered.some(r => r.isOther);
@@ -1495,6 +2790,16 @@
       hide('cost-compare-toggle', true);
       hide('token-mix', true);
       hide('model-controls', true);
+      hide('model-view-toggle', true);
+      hide('model-ribbon-wrap', true);
+      get('model-ribbon')?.replaceChildren();
+      get('model-ribbon-legend')?.replaceChildren();
+      hide('model-pk-tray', true);
+      get('model-pk-tray')?.replaceChildren();
+      hide('model-quadrant-wrap', true);
+      get('model-quadrant')?.replaceChildren();
+      hide('model-quadrant-detail', true);
+      get('model-quadrant-detail')?.replaceChildren();
       hide('model-board-wrap', true);
       hide('model-method', true);
     } else {
@@ -1896,7 +3201,11 @@
       costCompareMode = 'actual';
       modelSortKey = 'tokens';
       modelFamilyFilter = 'all';
+      modelViewMode = 'list';
+      pkModels = [];
       expandedModelName = null;
+      ribbonDefaultReadout = '';
+      quadrantDefaultReadout = '';
       modelsExpanded = false;
       pinnedMixFocus = '';
     }
@@ -1979,6 +3288,22 @@
       openWrap?.children?.[0]?.focus?.();
     }
   });
+  get('model-quadrant-wrap')?.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && expandedModelName && activeModelSummary) {
+      const prevName = expandedModelName;
+      expandedModelName = null;
+      renderModelQuadrant(activeModelSummary);
+      const quad = get('model-quadrant');
+      const prevNode = [...(quad?.querySelectorAll?.('.quad-node') || [])].find(n => n.dataset?.model === prevName);
+      prevNode?.focus?.();
+    }
+  });
+  for (const btn of document.querySelectorAll('[data-model-view]')) {
+    if (!btn.dataset.viewBound) {
+      btn.dataset.viewBound = '1';
+      btn.addEventListener('click', () => setModelView(btn.dataset.modelView));
+    }
+  }
   get('all-models')?.addEventListener('click', () => {
     if (!activeModelSummary) return;
     modelsExpanded = !modelsExpanded;
@@ -1986,5 +3311,14 @@
     get('all-models')?.focus();
   });
 
-  globalThis.WrappedStory = { draw, quote, summarizeModels, setCostCompareMode };
+  globalThis.WrappedStory = {
+    draw,
+    quote,
+    summarizeModels,
+    setCostCompareMode,
+    setModelView,
+    togglePkModel,
+    computeModelSwap,
+    computeQuadrantLayout
+  };
 })();

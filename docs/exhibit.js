@@ -9,12 +9,13 @@
   const numeric = value => Number.isFinite(Number(value)) ? Number(value) : 0;
   let selectedReport;
   const xml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
-  const get = id => document.getElementById(id);
+  const get = id => typeof document !== 'undefined' ? document.getElementById(id) : null;
   const put = (id, text) => { const node = get(id); if (node) node.textContent = String(text); };
 
   function normalizeDaily(report) {
-    const length = Number(report.year) % 4 === 0 && (Number(report.year) % 100 !== 0 || Number(report.year) % 400 === 0) ? 366 : 365;
-    const source = Array.isArray(report.daily) ? report.daily : [];
+    const year = Math.trunc(numeric(report?.year)) || 2026;
+    const length = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 366 : 365;
+    const source = Array.isArray(report?.daily) ? report.daily : [];
     return Array.from({length}, (_, i) => Math.max(0, numeric(source[i])));
   }
 
@@ -51,7 +52,7 @@
   // moving window, preserving broad changes without hiding isolated spikes.
   function artSVG(report,transparent=false) {
     const daily = normalizeDaily(report);
-    const n = daily.length, year = Number(report.year);
+    const n = daily.length, year = Math.trunc(numeric(report?.year)) || 2026;
     const peak = Math.max(1, ...daily);
     const signal = daily.map(v => Math.sqrt(v / peak));
     const tau = 2 * Math.PI;
@@ -74,7 +75,7 @@
       out.push('<path d="' + path.join('') + 'Z" stroke="' + color + '" stroke-width="1.45"/>');
       path = [];
     });
-    out.push('</g><g fill="none" stroke-linecap="round">');
+    out.push('</g><g class="outer-bars" fill="none" stroke-linecap="round">');
     for (let m = 0; m < 12; m++) {
       for (let i=start[m]; i<start[m+1]; i++) {
         const len = signal[i] * 42;
@@ -92,6 +93,235 @@
       '<text x="450" y="296" font-size="14" letter-spacing="3" fill="'+theme.aqua+'">' + year + '</text>',
       '</g></svg>');
     return out.join('');
+  }
+
+  function outerBars(report, theme) {
+    const daily = normalizeDaily(report || {});
+    const n = daily.length;
+    const year = Math.trunc(numeric(report?.year)) || 2026;
+    const peak = Math.max(1, ...daily);
+    const tau = 2 * Math.PI;
+    const CX = 450, CY = 340;
+    const R0 = 259, R_BASE = 262, MAX_R1 = 304, MAX_CAP_R = 305.5, CAP_RADIUS = 0.9;
+    const t = theme || (globalThis.WrappedThemes ? WrappedThemes.get(report?.theme) : {
+      orchid: '#ed89e1', aqua: '#8fe5ee', violet: '#9e7cee', line: '#604d74'
+    });
+    const accents = [t.orchid, t.aqua, t.violet];
+    const quietColor = t.line;
+    const start = [0];
+    for (let m = 1; m <= 12; m++) start.push((Date.UTC(year, m) - Date.UTC(year, 0)) / 86400000);
+
+    const cos = new Float32Array(n);
+    const sin = new Float32Array(n);
+    const signal = new Float32Array(n);
+    const active = new Uint8Array(n);
+    const colorIdx = new Uint8Array(n);
+    for (let m = 0; m < 12; m++) {
+      for (let i = start[m]; i < start[m + 1] && i < n; i++) colorIdx[i] = m % 3;
+    }
+    for (let i = 0; i < n; i++) {
+      const a = tau * i / n - Math.PI / 2;
+      cos[i] = Math.cos(a);
+      sin[i] = Math.sin(a);
+      signal[i] = Math.sqrt(daily[i] / peak);
+      active[i] = daily[i] > 0 ? 1 : 0;
+    }
+
+    const boost = new Float32Array(n);
+    const peakCap = new Float32Array(n);
+    const peakVel = new Float32Array(n);
+    const ripple = new Float32Array(n);
+    const alphaLevels = [0.22, 0.29, 0.36, 0.43, 0.50, 0.55];
+    let mix = 0, phase = 0, settled = true;
+
+    function sampleBin(bins, u) {
+      const len = bins.length;
+      if (!len) return 0;
+      const idx = Math.pow(u, 1.35) * (len - 1);
+      const lo = Math.floor(idx);
+      const hi = Math.min(len - 1, lo + 1);
+      const frac = idx - lo;
+      const c = (Number(bins[lo]) || 0) * (1 - frac) + (Number(bins[hi]) || 0) * frac;
+      const prev = Number(bins[Math.max(0, lo - 1)]) || 0;
+      const next = Number(bins[Math.min(len - 1, hi + 1)]) || 0;
+      const v = c * 0.6 + (prev + next) * 0.2;
+      return v > 1 ? 1 : v < 0 ? 0 : v;
+    }
+
+    function draw(ctx, dt = 0, audible = false, spectrum = null, energy = 0, beat = 0) {
+      const rawDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+      const live = Boolean(audible);
+      const energyVal = Math.max(0, Math.min(1, numeric(energy)));
+      const beatVal = Math.max(0, Math.min(1, numeric(beat)));
+
+      if (rawDt > 0) {
+        if (live) {
+          const step = Math.min(rawDt, 0.12);
+          phase = (phase + step * 0.018) % 1;
+          mix += (1 - mix) * (1 - Math.exp(-step * 10));
+          const actAttack = 1 - Math.exp(-step * 20);
+          const actRelease = 1 - Math.exp(-step * 7.5);
+          const quietAttack = 1 - Math.exp(-step * 17);
+          const quietRelease = 1 - Math.exp(-step * 6.5);
+          const hasBins = Boolean(spectrum && spectrum.length);
+          for (let i = 0; i < n; i++) {
+            const p = (i / n + phase) * 3;
+            const f = p - Math.floor(p);
+            const tri = 1 - Math.abs(2 * f - 1);
+            const u = 0.5 - 0.5 * Math.cos(Math.PI * tri);
+            const binVal = hasBins ? sampleBin(spectrum, u) : 0;
+            if (active[i]) {
+              const baseLen = signal[i] * (42 - 4 * mix);
+              const target = Math.min(18, binVal * 13.5 + beatVal * 3.0 + energyVal * 2.5);
+              const k = target > boost[i] ? actAttack : actRelease;
+              boost[i] += (target - boost[i]) * k;
+              const maxLift = Math.max(0, MAX_R1 - R_BASE - baseLen);
+              const visLift = Math.min(boost[i], maxLift);
+              if (visLift >= peakCap[i]) {
+                peakCap[i] = visLift;
+                peakVel[i] = 0;
+              } else {
+                peakVel[i] += step * 34;
+                peakCap[i] = Math.max(visLift, peakCap[i] - peakVel[i] * step);
+              }
+              ripple[i] = 0;
+            } else {
+              const wave = 0.5 + 0.5 * Math.sin(tau * (i / n * 6 - phase * 4));
+              const drive = Math.min(1, binVal * 0.85 + energyVal * 0.28 + beatVal * 0.16 + wave * energyVal * 0.08);
+              const target = drive > 0.005 ? Math.min(13, 2 + drive * 11) : 0;
+              const k = target > boost[i] ? quietAttack : quietRelease;
+              boost[i] += (target - boost[i]) * k;
+              const rk = drive > ripple[i] ? quietAttack : quietRelease;
+              ripple[i] += (drive - ripple[i]) * rk;
+              peakCap[i] = 0;
+              peakVel[i] = 0;
+            }
+          }
+          settled = false;
+        } else {
+          const damp = Math.exp(-rawDt * 10);
+          mix *= damp;
+          let maxRes = mix;
+          for (let i = 0; i < n; i++) {
+            boost[i] *= damp;
+            peakCap[i] *= damp;
+            peakVel[i] = 0;
+            ripple[i] *= damp;
+            if (boost[i] > maxRes) maxRes = boost[i];
+            if (peakCap[i] > maxRes) maxRes = peakCap[i];
+            if (ripple[i] > maxRes) maxRes = ripple[i];
+          }
+          if (mix < 0.008 && maxRes < 0.02) {
+            mix = 0;
+            boost.fill(0);
+            peakCap.fill(0);
+            peakVel.fill(0);
+            ripple.fill(0);
+            settled = true;
+          } else {
+            settled = false;
+          }
+        }
+      }
+
+      ctx.save();
+      ctx.lineWidth = 2.45;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = quietColor;
+      ctx.beginPath();
+      let hasQuietBase = false;
+      for (let i = 0; i < n; i++) {
+        if (active[i]) continue;
+        hasQuietBase = true;
+        const c = cos[i], s = sin[i];
+        ctx.moveTo(CX + c * R0, CY + s * R0);
+        ctx.lineTo(CX + c * R_BASE, CY + s * R_BASE);
+      }
+      if (hasQuietBase) ctx.stroke();
+
+      if (mix > 0.01) {
+        const mixAlpha = Math.min(1, mix);
+        for (let ci = 0; ci < 3; ci++) {
+          ctx.strokeStyle = accents[ci];
+          for (let tier = 0; tier < alphaLevels.length; tier++) {
+            let started = false;
+            for (let i = 0; i < n; i++) {
+              if (active[i] || colorIdx[i] !== ci || boost[i] <= 0.05) continue;
+              const tIdx = Math.min(alphaLevels.length - 1, Math.floor(ripple[i] * alphaLevels.length));
+              if (tIdx !== tier) continue;
+              if (!started) {
+                ctx.globalAlpha = alphaLevels[tier] * mixAlpha;
+                ctx.beginPath();
+                started = true;
+              }
+              const r1 = Math.min(MAX_R1, R_BASE + boost[i]);
+              const c = cos[i], s = sin[i];
+              ctx.moveTo(CX + c * R0, CY + s * R0);
+              ctx.lineTo(CX + c * r1, CY + s * r1);
+            }
+            if (started) ctx.stroke();
+          }
+        }
+      }
+
+      ctx.globalAlpha = 1;
+      for (let ci = 0; ci < 3; ci++) {
+        ctx.strokeStyle = accents[ci];
+        let started = false;
+        for (let i = 0; i < n; i++) {
+          if (!active[i] || colorIdx[i] !== ci) continue;
+          if (!started) {
+            ctx.beginPath();
+            started = true;
+          }
+          const baseLen = signal[i] * (42 - 4 * mix);
+          const r1 = Math.min(MAX_R1, R_BASE + baseLen + boost[i]);
+          const c = cos[i], s = sin[i];
+          ctx.moveTo(CX + c * R0, CY + s * R0);
+          ctx.lineTo(CX + c * r1, CY + s * r1);
+        }
+        if (started) ctx.stroke();
+      }
+
+      if (mix > 0.05) {
+        const dotAlpha = Math.min(0.9, 0.85 * mix);
+        for (let ci = 0; ci < 3; ci++) {
+          ctx.fillStyle = accents[ci];
+          let started = false;
+          for (let i = 0; i < n; i++) {
+            if (!active[i] || colorIdx[i] !== ci || peakCap[i] <= 0.6) continue;
+            if (!started) {
+              ctx.globalAlpha = dotAlpha;
+              ctx.beginPath();
+              started = true;
+            }
+            const baseLen = signal[i] * (42 - 4 * mix);
+            const capR = Math.min(MAX_CAP_R, R_BASE + baseLen + peakCap[i] + 1.8);
+            const px = CX + cos[i] * capR;
+            const py = CY + sin[i] * capR;
+            ctx.moveTo(px + CAP_RADIUS, py);
+            ctx.arc(px, py, CAP_RADIUS, 0, tau);
+          }
+          if (started) ctx.fill();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    draw.isSettled = () => settled;
+    draw.reset = () => {
+      mix = 0;
+      boost.fill(0);
+      peakCap.fill(0);
+      peakVel.fill(0);
+      ripple.fill(0);
+      settled = true;
+    };
+    draw.count = n;
+    return draw;
   }
 
   function monthNarrative(report, monthIndex) {
@@ -182,10 +412,20 @@
     WrappedViewer.mount(report,theme=>{
       art.style.backgroundColor=theme.bg;
       art.innerHTML = artSVG(report,true);
-      const peak = Math.max(1,...report.daily);
-      window.RingPlayer?.mount(art,traces(report.daily.map(n=>Math.sqrt(n/peak)),theme.ring),theme);
+      const daily = normalizeDaily(report);
+      const peak = Math.max(1,...daily);
+      window.RingPlayer?.mount(
+        art,
+        traces(daily.map(n=>Math.sqrt(n/peak)),theme.ring),
+        theme,
+        outerBars(report,theme)
+      );
     });
-    put('art-note', '外圈 ' + dailyLength(report) + ' 天，刻度越长表示输入越多');
+    const days = dailyLength(report);
+    const motionBtn = get('motion-toggle');
+    const movingOn = !motionBtn || motionBtn.getAttribute('aria-pressed') !== 'false';
+    const musicOn = typeof document !== 'undefined' && movingOn && document.body.classList.contains('music-on');
+    put('art-note', musicOn ? '外圈 ' + days + ' 天随音乐频谱律动，刻度越长表示输入越多' : '外圈 ' + days + ' 天，刻度越长表示输入越多');
     drawMonths(report);
     drawHours(report);
     drawWeekdays(report);
@@ -217,12 +457,13 @@
     showToast.timer = setTimeout(() => node.classList.remove('is-visible'), 2600);
   }
 
-  get('all-tools').addEventListener('click', event => drawTools(selectedReport,event.currentTarget.getAttribute('aria-expanded') !== 'true'));
+  get('all-tools')?.addEventListener('click', event => drawTools(selectedReport,event.currentTarget.getAttribute('aria-expanded') !== 'true'));
+  globalThis.WrappedExhibit = Object.freeze({ outerBars, artSVG, traces, normalizeDaily });
   globalThis.ringTraces = traces;
   globalThis.artSVG = artSVG;
   globalThis.renderReport = renderReport;
   globalThis.toast = showToast;
-  document.addEventListener('click', event=>{
+  if (typeof document !== 'undefined') document.addEventListener('click', event=>{
     const month = event.target.closest('[data-month]');
     if (month) {
       const activeMonth = Number(month.dataset.month);

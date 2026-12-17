@@ -343,17 +343,43 @@
           <div class="model-controls" id="model-controls" hidden>
             <div class="model-sort-group" id="model-sort-group" role="group" aria-label="模型排序"></div>
             <div class="model-family-group" id="model-family-group" role="group" aria-label="模型家族筛选"></div>
-            <span class="model-filter-status" id="model-filter-status" aria-live="polite"></span>
+            <div class="model-controls-end">
+              <span class="model-filter-status" id="model-filter-status" aria-live="polite"></span>
+              <div class="model-view-toggle" id="model-view-toggle" role="group" aria-label="模型视图切换" hidden>
+                <button type="button" class="text-button model-view-btn" data-model-view="list" aria-pressed="true">清单</button>
+                <button type="button" class="text-button model-view-btn" data-model-view="quadrant" aria-pressed="false">象限图谱</button>
+              </div>
+            </div>
           </div>
-          <div class="model-board-head" aria-hidden="true">
-            <span>模型与家族</span>
-            <span class="col-num">会话数</span>
-            <span class="col-num">Token 额度</span>
-            <span class="col-num">LiteLLM 参考单价</span>
-            <span class="col-num" id="model-col-cost-head">估算价值</span>
+          <div class="model-ribbon-wrap" id="model-ribbon-wrap" hidden>
+            <div class="model-ribbon-head">
+              <span class="model-ribbon-readout" id="model-ribbon-readout" aria-live="polite"></span>
+              <button type="button" class="text-button model-pk-preset" id="model-pk-preset" hidden></button>
+            </div>
+            <div class="model-ribbon" id="model-ribbon" role="group" aria-label="模型按当前指标占比分布"></div>
+            <div class="model-ribbon-legend" id="model-ribbon-legend" aria-hidden="true"></div>
+          </div>
+          <div class="model-pk-tray" id="model-pk-tray" role="region" aria-label="模型对比与替换测算" hidden></div>
+          <div class="model-quadrant-wrap" id="model-quadrant-wrap" hidden>
+            <div class="model-quadrant-head">
+              <span class="model-quadrant-readout" id="model-quadrant-readout" aria-live="polite"></span>
+              <span class="model-quadrant-legend" id="model-quadrant-legend" aria-hidden="true"></span>
+            </div>
+            <svg class="model-quadrant" id="model-quadrant" viewBox="0 0 920 340" role="img" aria-label="模型效能象限图谱"></svg>
+            <div class="model-quadrant-detail" id="model-quadrant-detail" hidden></div>
+          </div>
+          <div class="model-board-head" id="model-board-head" aria-hidden="true">
+            <span class="model-board-head-grid">
+              <span>模型与家族</span>
+              <span class="col-num">会话数</span>
+              <span class="col-num">Token 额度</span>
+              <span class="col-num col-pricing">LiteLLM 参考单价</span>
+              <span class="col-num col-pricing" id="model-col-cost-head">估算价值</span>
+            </span>
+            <span class="col-pk">对比</span>
           </div>
           <div class="model-board" id="model-board" role="list" aria-label="各模型会话、Token 用量与 LiteLLM 估值排行"></div>
-          <div class="model-board-foot">
+          <div class="model-board-foot" id="model-board-foot">
             <button type="button" id="all-models" class="text-button model-expand" aria-expanded="false" aria-controls="model-board" hidden>展开全部模型 ↓</button>
           </div>
         </div>
