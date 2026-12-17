@@ -85,7 +85,7 @@
     }
     out.push('</g><g font-family="Helvetica Neue,Arial,sans-serif" text-anchor="middle" fill="'+theme.muted+'">');
     for(let m=0;m<12;m++){
-      const [x,y]=at((start[m]+start[m+1])/2,314).split(' ');
+      const [x,y]=at((start[m]+start[m+1])/2,327).split(' ');
       out.push('<text x="'+x+'" y="'+y+'" dy="5" font-size="15" letter-spacing="1.8">'+String(m+1).padStart(2,'0')+'</text>');
     }
     out.push('<text x="450" y="357" fill="'+theme.ink+'" font-size="62" font-weight="600" letter-spacing="-3">' + numeric(report.days) + '</text>',
@@ -102,12 +102,13 @@
     const peak = Math.max(1, ...daily);
     const tau = 2 * Math.PI;
     const CX = 450, CY = 340;
-    const R0 = 259, R_BASE = 262, MAX_R1 = 304, MAX_CAP_R = 305.5, CAP_RADIUS = 0.9;
+    const R0 = 259, R_BASE = 262, MAX_R1 = 305, MAX_CAP_R = 307.5, CAP_RADIUS = 1.45;
     const t = theme || (globalThis.WrappedThemes ? WrappedThemes.get(report?.theme) : {
-      orchid: '#ed89e1', aqua: '#8fe5ee', violet: '#9e7cee', line: '#604d74'
+      orchid: '#ed89e1', aqua: '#8fe5ee', violet: '#9e7cee', line: '#604d74', ink: '#fcf6ff'
     });
     const accents = [t.orchid, t.aqua, t.violet];
     const quietColor = t.line;
+    const peakInk = t.ink || accents[0];
     const start = [0];
     for (let m = 1; m <= 12; m++) start.push((Date.UTC(year, m) - Date.UTC(year, 0)) / 86400000);
 
@@ -128,23 +129,25 @@
     }
 
     const boost = new Float32Array(n);
+    const inward = new Float32Array(n);
     const peakCap = new Float32Array(n);
     const peakVel = new Float32Array(n);
-    const ripple = new Float32Array(n);
-    const alphaLevels = [0.22, 0.29, 0.36, 0.43, 0.50, 0.55];
-    let mix = 0, phase = 0, settled = true;
+    const alphaLevels = [0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
+    let mix = 0, phase = 0, shockPhase = 0, settled = true;
 
     function sampleBin(bins, u) {
       const len = bins.length;
       if (!len) return 0;
-      const idx = Math.pow(u, 1.35) * (len - 1);
+      const top = Math.min(len - 1, 52);
+      const idx = Math.pow(u, 1.8) * top;
       const lo = Math.floor(idx);
       const hi = Math.min(len - 1, lo + 1);
       const frac = idx - lo;
-      const c = (Number(bins[lo]) || 0) * (1 - frac) + (Number(bins[hi]) || 0) * frac;
-      const prev = Number(bins[Math.max(0, lo - 1)]) || 0;
-      const next = Number(bins[Math.min(len - 1, hi + 1)]) || 0;
-      const v = c * 0.6 + (prev + next) * 0.2;
+      const a = Number(bins[lo]) || 0;
+      const b = Number(bins[hi]) || 0;
+      const lin = a * (1 - frac) + b * frac;
+      const hiPeak = a > b ? a : b;
+      const v = lin * 0.65 + hiPeak * 0.35;
       return v > 1 ? 1 : v < 0 ? 0 : v;
     }
 
@@ -157,66 +160,105 @@
       if (rawDt > 0) {
         if (live) {
           const step = Math.min(rawDt, 0.12);
-          phase = (phase + step * 0.018) % 1;
-          mix += (1 - mix) * (1 - Math.exp(-step * 10));
-          const actAttack = 1 - Math.exp(-step * 20);
-          const actRelease = 1 - Math.exp(-step * 7.5);
-          const quietAttack = 1 - Math.exp(-step * 17);
-          const quietRelease = 1 - Math.exp(-step * 6.5);
+          phase = (phase + step * 0.085) % 1;
+          shockPhase = (shockPhase + step * (0.55 + beatVal * 1.05)) % 1;
+          mix += (1 - mix) * (1 - Math.exp(-step * 11));
+          const actAttack = 1 - Math.exp(-step * 32);
+          const actRelease = 1 - Math.exp(-step * 13);
+          const quietAttack = 1 - Math.exp(-step * 30);
+          const quietRelease = 1 - Math.exp(-step * 12);
+          const recoilAttack = 1 - Math.exp(-step * 34);
+          const recoilRelease = 1 - Math.exp(-step * 16);
           const hasBins = Boolean(spectrum && spectrum.length);
+
+          let bassAvg = 0, bassPeak = 0;
+          if (hasBins) {
+            const bEnd = Math.min(8, spectrum.length);
+            for (let k = 0; k < bEnd; k++) {
+              const bv = Number(spectrum[k]) || 0;
+              bassAvg += bv;
+              if (bv > bassPeak) bassPeak = bv;
+            }
+            bassAvg /= Math.max(1, bEnd);
+          }
+          const bassDrive = Math.min(1, bassAvg * 0.50 + bassPeak * 0.50);
+          const beatPunch = Math.pow(beatVal, 1.6);
+          const kickDrive = Math.min(1, beatPunch * 0.70 + Math.pow(bassDrive, 1.35) * 0.65);
+
           for (let i = 0; i < n; i++) {
-            const p = (i / n + phase) * 3;
+            const frac = i / n;
+            const angle = tau * frac;
+            const p = (frac + phase) * 6;
             const f = p - Math.floor(p);
             const tri = 1 - Math.abs(2 * f - 1);
-            const u = 0.5 - 0.5 * Math.cos(Math.PI * tri);
-            const binVal = hasBins ? sampleBin(spectrum, u) : 0;
+            const binVal = hasBins ? sampleBin(spectrum, tri) : 0;
+
+            const shockCos = Math.cos(tau * (frac * 3 - shockPhase));
+            const shockWave = shockCos > 0 ? Math.pow(shockCos, 4) * (beatPunch * 0.90 + bassDrive * 0.50) : 0;
+            const spikeA = Math.abs(Math.sin(angle * 37 - phase * tau * 11 + tri * 4.2));
+            const spikeB = Math.abs(Math.cos(angle * 53 + phase * tau * 8 - shockPhase * tau * 2));
+            const spikeMask = 0.28 + 0.72 * Math.pow(spikeA * 0.62 + spikeB * 0.38, 1.2);
+            const spectral = binVal * spikeMask;
+
+            const localRecoil = Math.min(1, spectral * 0.65 + kickDrive * 0.60);
+            const recoilTarget = kickDrive > 0.06
+              ? Math.min(9, (kickDrive * 5.8 + localRecoil * 3.8 + shockWave * 2.2) * mix)
+              : 0;
+            const rk = recoilTarget > inward[i] ? recoilAttack : recoilRelease;
+            inward[i] += (recoilTarget - inward[i]) * rk;
+
             if (active[i]) {
-              const baseLen = signal[i] * (42 - 4 * mix);
-              const target = Math.min(18, binVal * 13.5 + beatVal * 3.0 + energyVal * 2.5);
+              const baseLen = signal[i] * (42 - 26 * mix);
+              const maxLift = Math.max(0, MAX_R1 - R_BASE - baseLen);
+              const rawTarget = spectral * 48 + shockWave * 18 + beatPunch * 11 + energyVal * 4 * spikeMask;
+              const target = Math.min(maxLift, rawTarget);
               const k = target > boost[i] ? actAttack : actRelease;
               boost[i] += (target - boost[i]) * k;
-              const maxLift = Math.max(0, MAX_R1 - R_BASE - baseLen);
               const visLift = Math.min(boost[i], maxLift);
               if (visLift >= peakCap[i]) {
                 peakCap[i] = visLift;
                 peakVel[i] = 0;
               } else {
-                peakVel[i] += step * 34;
+                peakVel[i] += step * 82;
                 peakCap[i] = Math.max(visLift, peakCap[i] - peakVel[i] * step);
               }
-              ripple[i] = 0;
             } else {
-              const wave = 0.5 + 0.5 * Math.sin(tau * (i / n * 6 - phase * 4));
-              const drive = Math.min(1, binVal * 0.85 + energyVal * 0.28 + beatVal * 0.16 + wave * energyVal * 0.08);
-              const target = drive > 0.005 ? Math.min(13, 2 + drive * 11) : 0;
+              const qDrive = Math.min(1, spectral * 1.15 + shockWave * 0.52 + beatPunch * 0.24 + energyVal * 0.14 * spikeMask);
+              const target = (qDrive > 0.004 || energyVal > 0.004 || beatVal > 0.004)
+                ? Math.min(34, 2 + Math.pow(qDrive, 1.05) * 32)
+                : 0;
               const k = target > boost[i] ? quietAttack : quietRelease;
               boost[i] += (target - boost[i]) * k;
-              const rk = drive > ripple[i] ? quietAttack : quietRelease;
-              ripple[i] += (drive - ripple[i]) * rk;
-              peakCap[i] = 0;
-              peakVel[i] = 0;
+              const visLift = Math.min(boost[i], Math.min(34, MAX_R1 - R_BASE));
+              if (visLift >= peakCap[i]) {
+                peakCap[i] = visLift;
+                peakVel[i] = 0;
+              } else {
+                peakVel[i] += step * 82;
+                peakCap[i] = Math.max(visLift, peakCap[i] - peakVel[i] * step);
+              }
             }
           }
           settled = false;
         } else {
-          const damp = Math.exp(-rawDt * 10);
+          const damp = Math.exp(-rawDt * 9);
           mix *= damp;
           let maxRes = mix;
           for (let i = 0; i < n; i++) {
             boost[i] *= damp;
+            inward[i] *= damp;
             peakCap[i] *= damp;
             peakVel[i] = 0;
-            ripple[i] *= damp;
             if (boost[i] > maxRes) maxRes = boost[i];
+            if (inward[i] > maxRes) maxRes = inward[i];
             if (peakCap[i] > maxRes) maxRes = peakCap[i];
-            if (ripple[i] > maxRes) maxRes = ripple[i];
           }
           if (mix < 0.008 && maxRes < 0.02) {
             mix = 0;
             boost.fill(0);
+            inward.fill(0);
             peakCap.fill(0);
             peakVel.fill(0);
-            ripple.fill(0);
             settled = true;
           } else {
             settled = false;
@@ -227,7 +269,7 @@
       ctx.save();
       ctx.lineWidth = 2.45;
       ctx.lineCap = 'round';
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = mix > 0.01 ? Math.max(0.28, 1 - mix * 0.65) : 1;
 
       ctx.strokeStyle = quietColor;
       ctx.beginPath();
@@ -235,30 +277,34 @@
       for (let i = 0; i < n; i++) {
         if (active[i]) continue;
         hasQuietBase = true;
+        const r0 = R0 - inward[i];
         const c = cos[i], s = sin[i];
-        ctx.moveTo(CX + c * R0, CY + s * R0);
+        ctx.moveTo(CX + c * r0, CY + s * r0);
         ctx.lineTo(CX + c * R_BASE, CY + s * R_BASE);
       }
       if (hasQuietBase) ctx.stroke();
 
       if (mix > 0.01) {
         const mixAlpha = Math.min(1, mix);
+        ctx.lineWidth = 2.45;
         for (let ci = 0; ci < 3; ci++) {
           ctx.strokeStyle = accents[ci];
           for (let tier = 0; tier < alphaLevels.length; tier++) {
             let started = false;
             for (let i = 0; i < n; i++) {
               if (active[i] || colorIdx[i] !== ci || boost[i] <= 0.05) continue;
-              const tIdx = Math.min(alphaLevels.length - 1, Math.floor(ripple[i] * alphaLevels.length));
+              const hNorm = Math.min(1, boost[i] / 34);
+              const tIdx = Math.min(alphaLevels.length - 1, Math.floor(hNorm * alphaLevels.length));
               if (tIdx !== tier) continue;
               if (!started) {
                 ctx.globalAlpha = alphaLevels[tier] * mixAlpha;
                 ctx.beginPath();
                 started = true;
               }
+              const r0 = R0 - inward[i];
               const r1 = Math.min(MAX_R1, R_BASE + boost[i]);
               const c = cos[i], s = sin[i];
-              ctx.moveTo(CX + c * R0, CY + s * R0);
+              ctx.moveTo(CX + c * r0, CY + s * r0);
               ctx.lineTo(CX + c * r1, CY + s * r1);
             }
             if (started) ctx.stroke();
@@ -269,36 +315,46 @@
       ctx.globalAlpha = 1;
       for (let ci = 0; ci < 3; ci++) {
         ctx.strokeStyle = accents[ci];
-        let started = false;
-        for (let i = 0; i < n; i++) {
-          if (!active[i] || colorIdx[i] !== ci) continue;
-          if (!started) {
-            ctx.beginPath();
-            started = true;
+        for (let heavy = 0; heavy < 2; heavy++) {
+          if (heavy === 1 && mix <= 0.15) continue;
+          let started = false;
+          for (let i = 0; i < n; i++) {
+            if (!active[i] || colorIdx[i] !== ci) continue;
+            const isPeak = mix > 0.15 && boost[i] >= 16;
+            if ((heavy === 1) !== isPeak) continue;
+            if (!started) {
+              ctx.lineWidth = heavy === 1 ? 2.7 : 2.45;
+              ctx.beginPath();
+              started = true;
+            }
+            const baseLen = signal[i] * (42 - 26 * mix);
+            const r0 = R0 - inward[i];
+            const r1 = Math.min(MAX_R1, R_BASE + baseLen + boost[i]);
+            const c = cos[i], s = sin[i];
+            ctx.moveTo(CX + c * r0, CY + s * r0);
+            ctx.lineTo(CX + c * r1, CY + s * r1);
           }
-          const baseLen = signal[i] * (42 - 4 * mix);
-          const r1 = Math.min(MAX_R1, R_BASE + baseLen + boost[i]);
-          const c = cos[i], s = sin[i];
-          ctx.moveTo(CX + c * R0, CY + s * R0);
-          ctx.lineTo(CX + c * r1, CY + s * r1);
+          if (started) ctx.stroke();
         }
-        if (started) ctx.stroke();
       }
 
       if (mix > 0.05) {
-        const dotAlpha = Math.min(0.9, 0.85 * mix);
+        const accentDotAlpha = Math.min(0.92, 0.88 * mix);
+        const inkDotAlpha = Math.min(0.96, 0.92 * mix);
         for (let ci = 0; ci < 3; ci++) {
           ctx.fillStyle = accents[ci];
           let started = false;
           for (let i = 0; i < n; i++) {
-            if (!active[i] || colorIdx[i] !== ci || peakCap[i] <= 0.6) continue;
+            if (colorIdx[i] !== ci || peakCap[i] <= 1.0) continue;
+            const isHot = peakCap[i] >= 18 || peakCap[i] > boost[i] + 1.8;
+            if (isHot) continue;
             if (!started) {
-              ctx.globalAlpha = dotAlpha;
+              ctx.globalAlpha = accentDotAlpha;
               ctx.beginPath();
               started = true;
             }
-            const baseLen = signal[i] * (42 - 4 * mix);
-            const capR = Math.min(MAX_CAP_R, R_BASE + baseLen + peakCap[i] + 1.8);
+            const baseLen = active[i] ? signal[i] * (42 - 26 * mix) : 0;
+            const capR = Math.min(MAX_CAP_R, R_BASE + baseLen + peakCap[i] + 2.6);
             const px = CX + cos[i] * capR;
             const py = CY + sin[i] * capR;
             ctx.moveTo(px + CAP_RADIUS, py);
@@ -306,6 +362,26 @@
           }
           if (started) ctx.fill();
         }
+
+        ctx.fillStyle = peakInk;
+        let startedInk = false;
+        for (let i = 0; i < n; i++) {
+          if (peakCap[i] <= 1.0) continue;
+          const isHot = peakCap[i] >= 18 || peakCap[i] > boost[i] + 1.8;
+          if (!isHot) continue;
+          if (!startedInk) {
+            ctx.globalAlpha = inkDotAlpha;
+            ctx.beginPath();
+            startedInk = true;
+          }
+          const baseLen = active[i] ? signal[i] * (42 - 26 * mix) : 0;
+          const capR = Math.min(MAX_CAP_R, R_BASE + baseLen + peakCap[i] + 2.6);
+          const px = CX + cos[i] * capR;
+          const py = CY + sin[i] * capR;
+          ctx.moveTo(px + CAP_RADIUS, py);
+          ctx.arc(px, py, CAP_RADIUS, 0, tau);
+        }
+        if (startedInk) ctx.fill();
       }
 
       ctx.restore();
@@ -314,10 +390,12 @@
     draw.isSettled = () => settled;
     draw.reset = () => {
       mix = 0;
+      phase = 0;
+      shockPhase = 0;
       boost.fill(0);
+      inward.fill(0);
       peakCap.fill(0);
       peakVel.fill(0);
-      ripple.fill(0);
       settled = true;
     };
     draw.count = n;

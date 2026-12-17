@@ -176,9 +176,9 @@
       try {
         const node = ctx.createAnalyser();
         node.fftSize = 256;
-        node.smoothingTimeConstant = 0.78;
-        node.minDecibels = -88;
-        node.maxDecibels = -18;
+        node.smoothingTimeConstant = 0.45;
+        node.minDecibels = -76;
+        node.maxDecibels = -14;
         if (typeof node.connect === 'function') {
           level.connect(node);
           node.connect(ctx.destination);
@@ -209,6 +209,9 @@
     let rawBins = new Uint8Array(128);
     const defaultBins = new Float32Array(64);
     const energyBins = new Float32Array(64);
+    const floor = new Float32Array(64);
+    const bandState = { bass: 0, mid: 0, high: 0, punch: 0, energy: 0 };
+    let floorPrimed = false, lastAudioTime = -1, bassFloor = 0;
     function release() {
       generation++;
       clearTimeout(cleanup);
@@ -222,6 +225,11 @@
       rawBins.fill(0);
       defaultBins.fill(0);
       energyBins.fill(0);
+      floor.fill(0);
+      floorPrimed = false;
+      lastAudioTime = -1;
+      bassFloor = 0;
+      bandState.bass = bandState.mid = bandState.high = bandState.punch = bandState.energy = 0;
       audio = track = pending = null;
       playing = false;
     }
@@ -299,6 +307,7 @@
     function pause() {
       if (!playing) return;
       playing = false;
+      lastAudioTime = -1;
       return audio?.suspend().catch(() => {});
     }
     function beat() {
@@ -320,24 +329,97 @@
         for (let i = 0; i < target.length; i++) target[i] = 0;
         return target;
       }
-      for (let i = 0; i < target.length; i++) {
-        const src = i + 1;
-        const v = src < rawBins.length ? rawBins[src] / 255 : 0;
-        target[i] = v > 1 ? 1 : v < 0 ? 0 : v;
+      const nowTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      const elapsed = Math.max(0, nowTime - (track.start || 0));
+      let dt = 0;
+      if (lastAudioTime >= 0 && nowTime > lastAudioTime) {
+        dt = Math.min(0.25, nowTime - lastAudioTime);
       }
+      lastAudioTime = nowTime;
+      const floorTau = elapsed < 0.28 ? 0.2 : 1.5;
+      const alpha = dt > 0 ? 1 - Math.exp(-dt / floorTau) : 0;
+      const count = Math.min(64, target.length);
+      let maxRaw = 0;
+      if (!floorPrimed) {
+        for (let k = 0; k < count; k++) {
+          const src = k + 1;
+          const r = src < rawBins.length ? rawBins[src] / 255 : 0;
+          if (r > maxRaw) maxRaw = r;
+        }
+      }
+      const primeNow = !floorPrimed && maxRaw > 0.02;
+      if (primeNow) floorPrimed = true;
+
+      let rawBassSum = 0;
+      for (let k = 0; k < target.length; k++) {
+        const src = k + 1;
+        const raw = src < rawBins.length ? Math.max(0, Math.min(1, rawBins[src] / 255)) : 0;
+        if (k < 8) rawBassSum += raw;
+        if (k < 64) {
+          if (primeNow) floor[k] = raw * 0.85;
+          else if (alpha > 0) floor[k] += (raw - floor[k]) * alpha;
+          const transient = Math.max(0, raw - floor[k] * 0.82);
+          const mixed = raw * 0.42 + transient * 2.4;
+          const clamped = mixed > 1 ? 1 : mixed < 0 ? 0 : mixed;
+          target[k] = clamped > 0 ? Math.pow(clamped, 1.35) : 0;
+        } else {
+          target[k] = raw;
+        }
+      }
+      const rawBassAvg = rawBassSum / 8;
+      if (primeNow) bassFloor = rawBassAvg * 0.85;
+      else if (alpha > 0) bassFloor += (rawBassAvg - bassFloor) * alpha;
+      return target;
+    }
+    function bands(out) {
+      const target = out && typeof out === 'object' ? out : bandState;
+      if (!playing || !track?.analyser || audio?.state !== 'running') {
+        target.bass = 0;
+        target.mid = 0;
+        target.high = 0;
+        target.punch = 0;
+        target.energy = 0;
+        return target;
+      }
+      const bins = spectrum(energyBins);
+      let bassSum = 0, bassPeak = 0;
+      for (let i = 0; i < 8; i++) {
+        const v = bins[i];
+        bassSum += v;
+        if (v > bassPeak) bassPeak = v;
+      }
+      let midSum = 0, midPeak = 0;
+      for (let i = 8; i < 28; i++) {
+        const v = bins[i];
+        midSum += v;
+        if (v > midPeak) midPeak = v;
+      }
+      let highSum = 0, highPeak = 0;
+      for (let i = 28; i < 64; i++) {
+        const v = bins[i];
+        highSum += v;
+        if (v > highPeak) highPeak = v;
+      }
+      const bassAvg = bassSum / 8;
+      const midAvg = midSum / 20;
+      const highAvg = highSum / 36;
+      const bassVal = Math.min(1, bassAvg * 0.62 + bassPeak * 0.38);
+      const midVal = Math.min(1, midAvg * 0.72 + midPeak * 0.28);
+      const highVal = Math.min(1, highAvg * 0.76 + highPeak * 0.24);
+      const kickDelta = Math.max(0, bassVal - bassFloor * 0.75);
+      const punchVal = Math.min(1, bassPeak * 0.55 + kickDelta * 1.15);
+      const weighted = bassVal * 0.50 + midVal * 0.34 + highVal * 0.10 + punchVal * 0.14;
+      target.bass = bassVal > 1 ? 1 : bassVal < 0 ? 0 : bassVal;
+      target.mid = midVal > 1 ? 1 : midVal < 0 ? 0 : midVal;
+      target.high = highVal > 1 ? 1 : highVal < 0 ? 0 : highVal;
+      target.punch = punchVal > 1 ? 1 : punchVal < 0 ? 0 : punchVal;
+      target.energy = weighted > 1 ? 1 : weighted < 0 ? 0 : weighted;
       return target;
     }
     function energy() {
-      if (!playing || !track?.analyser || audio?.state !== 'running') return 0;
-      const bins = spectrum(energyBins);
-      let bassSum = 0, midSum = 0, highSum = 0;
-      for (let i = 0; i < 8; i++) bassSum += bins[i];
-      for (let i = 8; i < 28; i++) midSum += bins[i];
-      for (let i = 28; i < 64; i++) highSum += bins[i];
-      const weighted = (bassSum / 8) * .55 + (midSum / 20) * .35 + (highSum / 36) * .10;
-      return weighted > 1 ? 1 : weighted < 0 ? 0 : weighted;
+      return bands(bandState).energy;
     }
-    return { play, stop, pause, beat, spectrum, energy, dispose: release };
+    return { play, stop, pause, beat, spectrum, bands, energy, dispose: release };
   }
   globalThis.WrappedScore = Object.freeze({ create, render, renderAsync });
 })();

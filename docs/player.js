@@ -13,12 +13,22 @@
   let drawFrame, resize, visibility, activeBars = null, currentLayer = null;
   const specBuf = new Float32Array(64);
   const zeroBuf = new Float32Array(64);
-  let audioEnergy = 0, activeBins = 0;
+  const bandBuf = { bass: 0, mid: 0, high: 0, punch: 0, energy: 0 };
+  let audioEnergy = 0, audioBass = 0, audioPunch = 0, activeBins = 0;
   function sampleAudio() {
     if (audible && score) {
       if (typeof score.spectrum === 'function') score.spectrum(specBuf);
       else specBuf.fill(0);
-      audioEnergy = typeof score.energy === 'function' ? (score.energy() || 0) : 0;
+      if (typeof score.bands === 'function') {
+        score.bands(bandBuf);
+        audioEnergy = bandBuf.energy || 0;
+        audioBass = bandBuf.bass || 0;
+        audioPunch = bandBuf.punch || 0;
+      } else {
+        audioEnergy = typeof score.energy === 'function' ? (score.energy() || 0) : 0;
+        audioBass = audioEnergy;
+        audioPunch = audioEnergy;
+      }
       let count = 0;
       for (let i = 0; i < specBuf.length; i++) {
         if (specBuf[i] > 0.02) count++;
@@ -26,7 +36,10 @@
       activeBins = count;
     } else {
       specBuf.fill(0);
+      bandBuf.bass = bandBuf.mid = bandBuf.high = bandBuf.punch = bandBuf.energy = 0;
       audioEnergy = 0;
+      audioBass = 0;
+      audioPunch = 0;
       activeBins = 0;
     }
   }
@@ -34,13 +47,18 @@
     if (audible && score) sampleAudio();
     else {
       specBuf.fill(0);
+      bandBuf.bass = bandBuf.mid = bandBuf.high = bandBuf.punch = bandBuf.energy = 0;
       audioEnergy = 0;
+      audioBass = 0;
+      audioPunch = 0;
       activeBins = 0;
     }
     return Object.freeze({
       audible,
       moving,
       energy: Number(audioEnergy.toFixed(4)),
+      bass: Number(audioBass.toFixed(4)),
+      beat: Number(beat.toFixed(4)),
       activeBins
     });
   }
@@ -54,13 +72,16 @@
   function update(now) {
     frame = 0;
     if (document.getElementById('chapter-dialog')?.open || !moving || !inView || document.hidden || !drawFrame) return;
-    if (previous === null || now - previous >= 1000/32) {
-      const dt = previous === null ? 0 : Math.min((now - previous)/1000, .09);
+    const interval = audible && moving ? 14 : 1000 / 32;
+    if (previous === null || now - previous >= interval) {
+      const dt = previous === null ? 0 : Math.min((now - previous) / 1000, .09);
       previous = now;
-      const pulse = audible ? score?.beat() || 0 : 0;
-      beat += (pulse-beat)*(1 - Math.exp(-dt*13));
-      time += dt * (1 + .48*beat);
       sampleAudio();
+      const rawBeat = audible ? score?.beat() || 0 : 0;
+      const pulse = audible ? Math.min(1, Math.max(rawBeat, audioPunch * .85)) : 0;
+      const rate = pulse > beat ? 26 : 9;
+      beat += (pulse - beat) * (1 - Math.exp(-dt * rate));
+      time += dt * (1 + .65 * beat);
       drawFrame(dt);
     }
     frame = requestAnimationFrame(update);
@@ -194,7 +215,10 @@
     audioSequence++;
     audible = false;
     specBuf.fill(0);
+    bandBuf.bass = bandBuf.mid = bandBuf.high = bandBuf.punch = bandBuf.energy = 0;
     audioEnergy = 0;
+    audioBass = 0;
+    audioPunch = 0;
     activeBins = 0;
     score?.stop();
     buttons();
@@ -212,7 +236,10 @@
     else {
       audioSequence++;
       specBuf.fill(0);
+      bandBuf.bass = bandBuf.mid = bandBuf.high = bandBuf.punch = bandBuf.energy = 0;
       audioEnergy = 0;
+      audioBass = 0;
+      audioPunch = 0;
       activeBins = 0;
       score?.stop();
       if (!moving) {
@@ -258,7 +285,10 @@
     score = undefined;
     audible = false;
     specBuf.fill(0);
+    bandBuf.bass = bandBuf.mid = bandBuf.high = bandBuf.punch = bandBuf.energy = 0;
     audioEnergy = 0;
+    audioBass = 0;
+    audioPunch = 0;
     activeBins = 0;
     buttons();
   });
