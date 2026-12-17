@@ -325,11 +325,27 @@
                 <span class="cache-tier" id="cache-tier" hidden><i class="cache-tier-dot" aria-hidden="true"></i><span id="cache-tier-label"></span></span>
               </div>
               <span class="cache-formula" id="cache-formula"></span>
+              <div class="cache-matrix-wrap" id="cache-matrix-wrap" hidden>
+                <div class="cache-matrix-head">
+                  <span class="cache-matrix-label">100 份 Prompt 上下文切片</span>
+                  <span class="cache-matrix-stat" id="cache-matrix-stat"></span>
+                </div>
+                <svg class="cache-matrix" id="cache-matrix" viewBox="0 0 260 66" aria-hidden="true"></svg>
+              </div>
             </div>
             <div class="cache-savings" id="cache-savings" hidden>
-              <span class="cache-eyebrow" id="cache-sav-eyebrow">Prompt 缓存预计省下</span>
-              <strong class="cache-sav-val" id="cache-sav-val">—</strong>
-              <span class="cache-sav-sub" id="cache-sav-sub"></span>
+              <div class="cache-savings-top">
+                <div class="cache-savings-kpi">
+                  <span class="cache-eyebrow" id="cache-sav-eyebrow">Prompt 缓存预计省下</span>
+                  <strong class="cache-sav-val" id="cache-sav-val">—</strong>
+                  <span class="cache-sav-sub" id="cache-sav-sub"></span>
+                </div>
+                <div class="cost-compare-toggle" id="cost-compare-toggle" role="group" aria-label="成本口径切换" hidden>
+                  <button type="button" class="text-button cost-mode-btn" data-cost-mode="actual" aria-pressed="true">有缓存实付</button>
+                  <button type="button" class="text-button cost-mode-btn" data-cost-mode="nocache" aria-pressed="false">无缓存全价对比</button>
+                </div>
+              </div>
+              <svg class="cache-waterfall" id="cache-waterfall" viewBox="0 0 420 74" role="img" aria-label="无缓存全价与有缓存实付成本对比" hidden></svg>
             </div>
           </div>
           <div class="token-mix-head">
@@ -340,12 +356,17 @@
           <div class="token-mix-legend" id="token-mix-legend"></div>
         </div>
         <div class="model-board-wrap" id="model-board-wrap" hidden>
+          <div class="model-controls" id="model-controls" hidden>
+            <div class="model-sort-group" id="model-sort-group" role="group" aria-label="模型排序"></div>
+            <div class="model-family-group" id="model-family-group" role="group" aria-label="模型家族筛选"></div>
+            <span class="model-filter-status" id="model-filter-status" aria-live="polite"></span>
+          </div>
           <div class="model-board-head" aria-hidden="true">
             <span>模型与家族</span>
             <span class="col-num">会话数</span>
             <span class="col-num">Token 额度</span>
             <span class="col-num">LiteLLM 参考单价</span>
-            <span class="col-num">估算价值</span>
+            <span class="col-num" id="model-col-cost-head">估算价值</span>
           </div>
           <div class="model-board" id="model-board" role="list" aria-label="各模型会话、Token 用量与 LiteLLM 估值排行"></div>
           <div class="model-board-foot">

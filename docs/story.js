@@ -4,7 +4,15 @@
   const MODEL_PREVIEW_COUNT = 8;
   const get = id => document.getElementById(id);
   const put = (id, v) => { const n = get(id); if (n) n.textContent = v; };
-  const hide = (id, flag) => { const n = get(id); if (n) n.hidden = Boolean(flag); };
+  const setHidden = (n, flag) => {
+    if (!n) return;
+    const on = Boolean(flag);
+    n.hidden = on;
+    if (typeof n.toggleAttribute === 'function') n.toggleAttribute('hidden', on);
+    else if (on) n.setAttribute?.('hidden', '');
+    else n.removeAttribute?.('hidden');
+  };
+  const hide = (id, flag) => setHidden(get(id), flag);
   const fmt = n => Math.round(Number(n) || 0).toLocaleString('zh-CN');
   const pct = (a, b) => !(b > 0) || !(a > 0) ? '0%' : a / b < .005 ? '不到 1%' : Math.round(a * 100 / b) + '%';
   const pctExact = (a, b) => {
@@ -109,6 +117,13 @@
     if (text != null) n.textContent = String(text);
     return n;
   };
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
   const safeHttps = url => typeof url === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(url.trim()) ? url.trim() : '';
   const getWordTraces = r => {
     if (!r || r.sharePrefs?.traces === false) return null;
@@ -126,6 +141,11 @@
   let active;
   let activeModelSummary = null;
   let modelsExpanded = false;
+  let costCompareMode = 'actual';
+  let modelSortKey = 'tokens';
+  let modelFamilyFilter = 'all';
+  let expandedModelName = null;
+  let pinnedMixFocus = '';
   let activePersona = null;
   let activeTone = 'roast';
   let activeVoiceKey = 'intents';
@@ -418,7 +438,9 @@
         listUsd,
         listCny: listUsd * fx,
         cacheSavedUsd,
-        cacheSavedCny: cacheSavedUsd * fx
+        cacheSavedCny: cacheSavedUsd * fx,
+        noCacheUsd: (isFree || pricingHidden) ? 0 : (actualUsd + cacheSavedUsd),
+        noCacheCny: ((isFree || pricingHidden) ? 0 : (actualUsd + cacheSavedUsd)) * fx
       });
     }
 
@@ -478,10 +500,29 @@
     const leadByTokens = namedRows.find(row => row.tokens > 0) || null;
     const leadByCost = namedRows.slice().sort((a, b) => (b.actualUsd - a.actualUsd) || (b.tokens - a.tokens))[0] || null;
 
+    const familyMap = new Map();
+    for (const row of namedRows) {
+      const key = row.family || 'Other';
+      const entry = familyMap.get(key) || { key, label: key === 'Other' ? '其他' : key, count: 0, tokens: 0 };
+      entry.count += 1;
+      entry.tokens += row.tokens;
+      familyMap.set(key, entry);
+    }
+    const families = [...familyMap.values()].sort((a, b) => {
+      if (a.key === 'Other' && b.key !== 'Other') return 1;
+      if (b.key === 'Other' && a.key !== 'Other') return -1;
+      return (b.tokens - a.tokens) || (b.count - a.count) || a.label.localeCompare(b.label);
+    });
+    const hasExactRowCache = namedRows.some(row => row.cacheHitRate !== null);
+    const totalNoCacheUsd = pricingHidden ? 0 : (totalUsd + totalCacheSavedUsd);
+    const totalNoCacheCny = totalNoCacheUsd * fx;
+
     return {
       isArchive: Boolean(arc),
       pricingHidden,
       rows,
+      families,
+      hasExactRowCache,
       namedCount: Math.trunc(posNum(arc?.modelTotalCount)) || namedRows.length,
       tb,
       empiricalMix: emp,
@@ -501,6 +542,8 @@
       totalListCny,
       totalCacheSavedUsd,
       totalCacheSavedCny,
+      totalNoCacheUsd,
+      totalNoCacheCny,
       fx,
       pricingSource: arc?.pricingSource || x.pricingSource || P?.source || 'LiteLLM',
       pricingDate: arc?.pricingDate || x.pricingDate || P?.updated || '2026-12',
@@ -584,9 +627,207 @@
     strip.hidden = !(showSessions || hasChars || hasTokens || hasCost);
   }
 
+  function applyMixFocus(kind, pin = false) {
+    const host = get('token-mix');
+    if (!host) return;
+    if (pin) {
+      pinnedMixFocus = pinnedMixFocus === kind ? '' : (kind || '');
+    }
+    const eff = pin ? pinnedMixFocus : (pinnedMixFocus || kind || '');
+    if (eff) host.dataset.mixFocus = eff;
+    else delete host.dataset.mixFocus;
+    const legend = get('token-mix-legend');
+    if (legend) {
+      for (const btn of legend.querySelectorAll?.('[data-mix-kind]') || []) {
+        btn.setAttribute('aria-pressed', String(Boolean(pinnedMixFocus && btn.dataset.mixKind === pinnedMixFocus)));
+      }
+    }
+  }
+
+  function renderCacheMatrix(summary, tb, emp) {
+    const wrap = get('cache-matrix-wrap');
+    const svg = get('cache-matrix');
+    if (summary.cacheHitRate === null || summary.cacheHitMode === null) {
+      if (wrap) wrap.hidden = true;
+      if (svg) svg.replaceChildren();
+      put('cache-matrix-stat', '');
+      return;
+    }
+    if (wrap) wrap.hidden = false;
+    const isExact = summary.cacheHitMode === 'exact';
+    const inp = isExact ? tb.input : posNum(emp?.input);
+    const cw = isExact ? tb.cacheWrite : posNum(emp?.cacheWrite);
+    const cacheCells = Math.min(100, Math.max(0, Math.round(summary.cacheHitRate * 100)));
+    const rem = 100 - cacheCells;
+    let cwCells = 0;
+    let inCells = rem;
+    if (cw > 0 && rem > 0) {
+      if (inp <= 0) {
+        cwCells = rem;
+        inCells = 0;
+      } else {
+        cwCells = Math.min(rem, Math.max(rem >= 2 ? 1 : 0, Math.round(rem * cw / (inp + cw))));
+        inCells = Math.max(0, rem - cwCells);
+      }
+    }
+
+    const statParts = [cacheCells + ' 格缓存复用'];
+    if (inCells > 0) statParts.push(inCells + ' 格新输入');
+    if (cwCells > 0) statParts.push(cwCells + ' 格缓存写入');
+    put('cache-matrix-stat', statParts.join(' · '));
+
+    if (!svg) return;
+    svg.setAttribute('viewBox', '0 0 260 66');
+    const cells = [];
+    for (let i = 0; i < 100; i++) {
+      const col = i % 20;
+      const row = Math.floor(i / 20);
+      const x = (1.5 + col * 13).toFixed(1);
+      const y = 2 + row * 13;
+      let kind = 'cache-read';
+      let cls = 'cache-cell is-cache-read';
+      if (i >= cacheCells && i < cacheCells + inCells) {
+        kind = 'input';
+        cls = 'cache-cell is-input';
+      } else if (i >= cacheCells + inCells) {
+        kind = 'cache-write';
+        cls = 'cache-cell is-cache-write';
+      }
+      cells.push(svgEl('rect', { x, y, width: 10, height: 10, rx: 2, class: cls, 'data-mix-kind': kind }));
+    }
+    svg.replaceChildren(...cells);
+  }
+
+  function renderCacheWaterfall(summary) {
+    const svg = get('cache-waterfall');
+    const toggle = get('cost-compare-toggle');
+    const canShow = !summary.pricingHidden && summary.totalUsd > 0 && summary.totalCacheSavedUsd > 0;
+    if (!canShow) {
+      if (svg) {
+        setHidden(svg, true);
+        svg.replaceChildren();
+        delete svg.dataset.costMode;
+      }
+      if (toggle) setHidden(toggle, true);
+      return;
+    }
+
+    const isNoCache = costCompareMode === 'nocache';
+    if (toggle) {
+      setHidden(toggle, false);
+      for (const btn of toggle.querySelectorAll?.('[data-cost-mode]') || []) {
+        if (!btn.dataset.costBound) {
+          btn.dataset.costBound = '1';
+          btn.addEventListener('click', () => setCostCompareMode(btn.dataset.costMode));
+        }
+        btn.setAttribute('aria-pressed', String(btn.dataset.costMode === (isNoCache ? 'nocache' : 'actual')));
+      }
+    }
+
+    if (!svg) return;
+    const noCacheUsd = summary.totalUsd + summary.totalCacheSavedUsd;
+    const actualRatio = noCacheUsd > 0 ? summary.totalUsd / noCacheUsd : 0;
+    const savedRatio = noCacheUsd > 0 ? summary.totalCacheSavedUsd / noCacheUsd : 0;
+    const fmtP = ratio => {
+      const p = ratio * 100;
+      if (p <= 0) return '0%';
+      if (p < 0.1) return '<0.1%';
+      return p.toFixed(1) + '%';
+    };
+
+    setHidden(svg, false);
+    svg.setAttribute('viewBox', '0 0 420 74');
+    svg.dataset.costMode = isNoCache ? 'nocache' : 'actual';
+    svg.setAttribute(
+      'aria-label',
+      '无缓存全价账单 ' + fmtUsd(noCacheUsd) + '，当前实付等价 ' + fmtUsd(summary.totalUsd) +
+      '（' + fmtP(actualRatio) + '），Prompt 缓存削减 ' + fmtUsd(summary.totalCacheSavedUsd) +
+      '（省 ' + fmtP(savedRatio) + '）'
+    );
+
+    const trackW = 416;
+    const gap = 2;
+    const actualW = Math.max(8, Math.min(trackW - gap - 8, Math.round(trackW * actualRatio)));
+    const savedX = 2 + actualW + gap;
+    const savedW = Math.max(8, trackW - actualW - gap);
+
+    const defs = svgEl('defs');
+    const pat = svgEl('pattern', {
+      id: 'wf-hatch',
+      width: 6,
+      height: 6,
+      patternUnits: 'userSpaceOnUse',
+      patternTransform: 'rotate(45)'
+    });
+    pat.append(svgEl('line', {
+      x1: 0, y1: 0, x2: 0, y2: 6,
+      stroke: 'var(--aqua)', 'stroke-width': 1.4, opacity: '0.45',
+      class: 'wf-hatch-line'
+    }));
+    defs.append(pat);
+
+    const g = svgEl('g', { 'font-family': 'Inter, "PingFang SC", sans-serif' });
+    g.append(
+      svgEl('text', { x: 2, y: 11, fill: 'var(--muted)', 'font-size': 10.5, 'font-weight': 600, class: 'wf-label wf-label-top' }, '无缓存全价账单'),
+      svgEl('text', { x: 418, y: 11, 'text-anchor': 'end', fill: 'var(--heading)', 'font-size': 10.5, 'font-weight': 650, class: 'wf-num wf-num-top' }, fmtUsd(noCacheUsd) + ' · 100%'),
+      svgEl('rect', { x: 2, y: 17, width: trackW, height: 12, rx: 2, fill: 'var(--soft)', stroke: 'var(--muted)', 'stroke-width': 1, 'stroke-dasharray': '4 3', class: 'wf-bar-nocache' }),
+      svgEl('line', { x1: 2 + actualW, y1: 29, x2: 2 + actualW, y2: 37, stroke: 'var(--muted)', 'stroke-width': 1, 'stroke-dasharray': '2 2', opacity: '0.6', class: 'wf-connector' }),
+      svgEl('rect', { x: 2, y: 37, width: actualW, height: 14, rx: 2, fill: 'var(--violet)', class: 'wf-bar-actual' }),
+      svgEl('rect', { x: savedX, y: 37, width: savedW, height: 14, rx: 2, fill: 'var(--aqua)', opacity: '0.24', class: 'wf-bar-saved' }),
+      svgEl('rect', { x: savedX, y: 37, width: savedW, height: 14, rx: 2, fill: 'url(#wf-hatch)', class: 'wf-bar-saved-hatch' }),
+      svgEl('rect', { x: 2, y: 60, width: 7, height: 7, rx: 1, fill: 'var(--violet)', class: 'wf-dot-actual' }),
+      svgEl('text', { x: 13, y: 68, fill: 'var(--heading)', 'font-size': 10.5, 'font-weight': 600, class: 'wf-label wf-label-actual' }, '当前实付 ' + fmtUsd(summary.totalUsd) + ' · ' + fmtP(actualRatio)),
+      svgEl('text', { x: 418, y: 68, 'text-anchor': 'end', fill: 'var(--aqua)', 'font-size': 10.5, 'font-weight': 640, class: 'wf-label wf-label-saved' }, '缓存削减 -' + fmtUsd(summary.totalCacheSavedUsd) + ' · 省 ' + fmtP(savedRatio))
+    );
+    svg.replaceChildren(defs, g);
+  }
+
+  function renderModelValuation(summary) {
+    const showVal = !summary.pricingHidden && (summary.totalUsd > 0 || summary.totalListUsd > 0);
+    const canNoCache = showVal && summary.totalUsd > 0 && summary.totalCacheSavedUsd > 0;
+    if (!canNoCache && costCompareMode === 'nocache') costCompareMode = 'actual';
+    const isNoCache = canNoCache && costCompareMode === 'nocache';
+
+    get('model-story')?.classList.toggle('is-nocache-mode', isNoCache);
+    get('model-valuation')?.classList.toggle('is-nocache-mode', isNoCache);
+    get('model-board-wrap')?.classList.toggle('is-nocache-mode', isNoCache);
+    put('model-col-cost-head', isNoCache ? '无缓存全价' : '估算价值');
+
+    hide('model-valuation', !showVal);
+    if (showVal) {
+      if (isNoCache) {
+        const noCacheUsd = summary.totalUsd + summary.totalCacheSavedUsd;
+        const noCacheCny = noCacheUsd * summary.fx;
+        const mult = summary.totalUsd > 0 ? noCacheUsd / summary.totalUsd : 1;
+        put('model-val-eyebrow', summary.pricingSource + ' 无缓存全价对比 · ' + summary.pricingDate);
+        put('model-val-usd', fmtUsd(noCacheUsd));
+        put('model-val-cny', '约 ' + fmtCny(noCacheCny) + '（1 USD ≈ ' + summary.fx + ' CNY）');
+        put('model-val-note', '假设未开启 Prompt 缓存 · 成本放大 ' + mult.toFixed(1) + '×（较实付多 +' + fmtUsd(summary.totalCacheSavedUsd) + '）');
+      } else {
+        const usd = summary.totalUsd > 0 ? summary.totalUsd : summary.totalListUsd;
+        const cny = usd * summary.fx;
+        put('model-val-eyebrow', summary.pricingSource + ' 公开单价估值 · ' + summary.pricingDate);
+        put('model-val-usd', fmtUsd(usd));
+        put('model-val-cny', '约 ' + fmtCny(cny) + '（1 USD ≈ ' + summary.fx + ' CNY）');
+        const notes = [];
+        if (summary.pricedCount > 0) notes.push(fmt(summary.pricedCount) + ' 款可定价模型');
+        notes.push(costBasisShort(summary));
+        if (summary.freeCount > 0) notes.push(fmt(summary.freeCount) + ' 款免费档未计入实付');
+        if (summary.unpricedCount > 0) notes.push(fmt(summary.unpricedCount) + ' 款未收录单价');
+        put('model-val-note', notes.join(' · '));
+      }
+    } else {
+      put('model-val-usd', '—');
+      put('model-val-cny', '');
+      put('model-val-note', '');
+    }
+  }
+
   function renderTokenMix(summary) {
     const host = get('token-mix');
     if (!host) return;
+    pinnedMixFocus = '';
+    delete host.dataset.mixFocus;
     const tb = summary.tb;
     const emp = summary.empiricalMix;
     const hasExact = tb.total > 0;
@@ -596,7 +837,12 @@
     if (!hasExact && !hasEmpirical) {
       host.hidden = true;
       hide('cache-band', true);
+      hide('cache-matrix-wrap', true);
+      get('cache-matrix')?.replaceChildren();
       hide('cache-savings', true);
+      hide('cache-waterfall', true);
+      get('cache-waterfall')?.replaceChildren();
+      hide('cost-compare-toggle', true);
       return;
     }
     host.hidden = false;
@@ -624,6 +870,8 @@
           const empPrompt = posNum(emp.cacheRead) + posNum(emp.input) + posNum(emp.cacheWrite);
           put('cache-formula', '样本实测缓存命中率 · 缓存读取 ≈ ' + tokens(scale * posNum(emp.cacheRead)) + ' / 全部输入 ≈ ' + tokens(scale * empPrompt) + ' Token');
         }
+        renderCacheMatrix(summary, tb, emp);
+
         const showSav = !summary.pricingHidden && summary.totalCacheSavedUsd > 0;
         hide('cache-savings', !showSav);
         band.classList.toggle('is-savings-hidden', !showSav);
@@ -636,12 +884,18 @@
           put('cache-sav-val', '—');
           put('cache-sav-sub', '');
         }
+        renderCacheWaterfall(summary);
       } else {
         delete band.dataset.tier;
         put('cache-hit-val', '—');
         put('cache-formula', '');
         hide('cache-tier', true);
+        hide('cache-matrix-wrap', true);
+        get('cache-matrix')?.replaceChildren();
         hide('cache-savings', true);
+        hide('cache-waterfall', true);
+        get('cache-waterfall')?.replaceChildren();
+        hide('cost-compare-toggle', true);
         band.classList.add('is-savings-hidden');
         put('cache-sav-val', '—');
         put('cache-sav-sub', '');
@@ -656,10 +910,10 @@
       put('token-mix-total', ratioNote);
       totalBasis = tb.total;
       segments = [
-        { cls: 'mix-cache-read', label: '缓存命中 Cache Read', value: tb.cacheRead, display: tokens(tb.cacheRead) },
-        { cls: 'mix-input', label: '常规输入 Input', value: tb.input, display: tokens(tb.input) },
-        { cls: 'mix-output', label: '模型输出 Output', value: tb.output, display: tokens(tb.output) },
-        { cls: 'mix-cache-write', label: '缓存写入 Cache Write', value: tb.cacheWrite, display: tokens(tb.cacheWrite) }
+        { kind: 'cache-read', cls: 'mix-cache-read', label: '缓存命中 Cache Read', value: tb.cacheRead, display: tokens(tb.cacheRead) },
+        { kind: 'input', cls: 'mix-input', label: '常规输入 Input', value: tb.input, display: tokens(tb.input) },
+        { kind: 'output', cls: 'mix-output', label: '模型输出 Output', value: tb.output, display: tokens(tb.output) },
+        { kind: 'cache-write', cls: 'mix-cache-write', label: '缓存写入 Cache Write', value: tb.cacheWrite, display: tokens(tb.cacheWrite) }
       ].filter(s => s.value > 0);
     } else {
       const toolsNote = emp.toolsCount ? emp.toolsCount + ' 款工具 ' : '';
@@ -667,10 +921,10 @@
       totalBasis = posNum(emp.cacheRead) + posNum(emp.input) + posNum(emp.output) + posNum(emp.cacheWrite);
       const scale = summary.totalTokens || posNum(emp.sampleTokens);
       segments = [
-        { cls: 'mix-cache-read', label: '缓存命中 Cache Read', value: posNum(emp.cacheRead), display: '≈ ' + tokens(scale * posNum(emp.cacheRead)) },
-        { cls: 'mix-input', label: '常规输入 Input', value: posNum(emp.input), display: '≈ ' + tokens(scale * posNum(emp.input)) },
-        { cls: 'mix-output', label: '模型输出 Output', value: posNum(emp.output), display: '≈ ' + tokens(scale * posNum(emp.output)) },
-        { cls: 'mix-cache-write', label: '缓存写入 Cache Write', value: posNum(emp.cacheWrite), display: '≈ ' + tokens(scale * posNum(emp.cacheWrite)) }
+        { kind: 'cache-read', cls: 'mix-cache-read', label: '缓存命中 Cache Read', value: posNum(emp.cacheRead), display: '≈ ' + tokens(scale * posNum(emp.cacheRead)) },
+        { kind: 'input', cls: 'mix-input', label: '常规输入 Input', value: posNum(emp.input), display: '≈ ' + tokens(scale * posNum(emp.input)) },
+        { kind: 'output', cls: 'mix-output', label: '模型输出 Output', value: posNum(emp.output), display: '≈ ' + tokens(scale * posNum(emp.output)) },
+        { kind: 'cache-write', cls: 'mix-cache-write', label: '缓存写入 Cache Write', value: posNum(emp.cacheWrite), display: '≈ ' + tokens(scale * posNum(emp.cacheWrite)) }
       ].filter(s => s.value > 0);
     }
 
@@ -680,6 +934,7 @@
       bar.replaceChildren();
       for (const seg of segments) {
         const piece = el('i', 'mix-seg ' + seg.cls);
+        piece.dataset.mixKind = seg.kind;
         piece.style.flexGrow = String(seg.value);
         piece.title = seg.label + '：' + seg.display + '（' + pctExact(seg.value, totalBasis) + '）';
         bar.append(piece);
@@ -689,13 +944,346 @@
     if (legend) {
       legend.replaceChildren();
       for (const seg of segments) {
-        const item = el('span', 'mix-item');
+        const item = el('button', 'text-button mix-item');
+        item.type = 'button';
+        item.dataset.mixKind = seg.kind;
+        item.setAttribute('aria-pressed', 'false');
         const dot = el('i', 'mix-dot ' + seg.cls);
         dot.setAttribute('aria-hidden', 'true');
         item.append(dot, el('span', '', seg.label), el('strong', '', pctExact(seg.value, totalBasis)), el('small', '', seg.display));
+        item.addEventListener('mouseenter', () => applyMixFocus(seg.kind, false));
+        item.addEventListener('mouseleave', () => applyMixFocus('', false));
+        item.addEventListener('focus', () => applyMixFocus(seg.kind, false));
+        item.addEventListener('blur', () => applyMixFocus('', false));
+        item.addEventListener('click', () => applyMixFocus(seg.kind, true));
         legend.append(item);
       }
     }
+  }
+
+  function normalizeModelControlsState(summary) {
+    if (summary.pricingHidden || summary.totalCacheSavedUsd <= 0) costCompareMode = 'actual';
+    if (summary.pricingHidden && (modelSortKey === 'cost' || modelSortKey === 'saved')) modelSortKey = 'tokens';
+    if (modelSortKey === 'saved' && summary.totalCacheSavedUsd <= 0) modelSortKey = 'tokens';
+    if (modelSortKey === 'cache' && !summary.hasExactRowCache) modelSortKey = 'tokens';
+    if (modelFamilyFilter !== 'all') {
+      const valid = modelFamilyFilter === '__free__'
+        ? summary.freeCount > 0
+        : (summary.families || []).some(f => f.key === modelFamilyFilter);
+      if (!valid) modelFamilyFilter = 'all';
+    }
+  }
+
+  function getFilteredSortedRows(summary) {
+    const isNoCache = !summary.pricingHidden && costCompareMode === 'nocache' && summary.totalCacheSavedUsd > 0;
+    let list;
+    if (modelFamilyFilter === 'all') {
+      list = summary.rows.slice();
+    } else if (modelFamilyFilter === '__free__') {
+      list = summary.rows.filter(r => !r.isOther && r.free);
+    } else {
+      list = summary.rows.filter(r => !r.isOther && (r.family || 'Other') === modelFamilyFilter);
+    }
+
+    list.sort((a, b) => {
+      const otherOrder = Number(a.isOther) - Number(b.isOther);
+      if (otherOrder !== 0) return otherOrder;
+      if (modelSortKey === 'cost') {
+        const av = isNoCache ? a.noCacheUsd : a.actualUsd;
+        const bv = isNoCache ? b.noCacheUsd : b.actualUsd;
+        return (bv - av) || (b.listUsd - a.listUsd) || (b.tokens - a.tokens) || (b.sessions - a.sessions) || a.name.localeCompare(b.name);
+      }
+      if (modelSortKey === 'saved') {
+        return (b.cacheSavedUsd - a.cacheSavedUsd) || (b.actualUsd - a.actualUsd) || (b.tokens - a.tokens) || a.name.localeCompare(b.name);
+      }
+      if (modelSortKey === 'sessions') {
+        return (b.sessions - a.sessions) || (b.tokens - a.tokens) || a.name.localeCompare(b.name);
+      }
+      if (modelSortKey === 'cache') {
+        const ar = a.cacheHitRate === null ? -1 : a.cacheHitRate;
+        const br = b.cacheHitRate === null ? -1 : b.cacheHitRate;
+        return (br - ar) || (b.tokens - a.tokens) || (b.sessions - a.sessions) || a.name.localeCompare(b.name);
+      }
+      return (b.tokens - a.tokens) || (b.sessions - a.sessions) || a.name.localeCompare(b.name);
+    });
+    return list;
+  }
+
+  function renderModelControls(summary, visibleCount, totalCount) {
+    const controls = get('model-controls');
+    const sortGroup = get('model-sort-group');
+    const familyGroup = get('model-family-group');
+    if (!controls) return;
+    if (summary.rows.length <= 1) {
+      controls.hidden = true;
+      return;
+    }
+    controls.hidden = false;
+
+    if (sortGroup) {
+      const sortOpts = [
+        { key: 'tokens', label: '按 Token' },
+        ...(!summary.pricingHidden ? [{ key: 'cost', label: '按花费' }] : []),
+        ...(!summary.pricingHidden && summary.totalCacheSavedUsd > 0 ? [{ key: 'saved', label: '按省钱' }] : []),
+        { key: 'sessions', label: '按会话' },
+        ...(summary.hasExactRowCache ? [{ key: 'cache', label: '按命中率' }] : [])
+      ];
+      const sortSig = sortOpts.map(o => o.key).join('|');
+      if (sortGroup.dataset.sig !== sortSig) {
+        sortGroup.dataset.sig = sortSig;
+        sortGroup.replaceChildren();
+        for (const opt of sortOpts) {
+          const btn = el('button', 'text-button model-sort-btn', opt.label);
+          btn.type = 'button';
+          btn.dataset.modelSort = opt.key;
+          btn.setAttribute('aria-pressed', String(modelSortKey === opt.key));
+          btn.addEventListener('click', () => {
+            if (!activeModelSummary || modelSortKey === opt.key) return;
+            modelSortKey = opt.key;
+            renderModelBoard(activeModelSummary, modelsExpanded);
+          });
+          sortGroup.append(btn);
+        }
+      } else {
+        for (const btn of sortGroup.children || []) {
+          btn.setAttribute('aria-pressed', String(btn.dataset?.modelSort === modelSortKey));
+        }
+      }
+    }
+
+    if (familyGroup) {
+      const fams = summary.families || [];
+      const showFamilies = fams.length >= 2 || summary.freeCount > 0;
+      familyGroup.hidden = !showFamilies;
+      if (showFamilies) {
+        const itemizedTotal = summary.rows.filter(r => !r.isOther).length;
+        const filterOpts = [
+          { key: 'all', label: '全部', count: itemizedTotal },
+          ...fams.map(f => ({ key: f.key, label: f.label, count: f.count })),
+          ...(summary.freeCount > 0 ? [{ key: '__free__', label: '免费档', count: summary.freeCount }] : [])
+        ];
+        const famSig = filterOpts.map(o => o.key + ':' + o.count).join('|');
+        if (familyGroup.dataset.sig !== famSig) {
+          familyGroup.dataset.sig = famSig;
+          familyGroup.replaceChildren();
+          for (const opt of filterOpts) {
+            const btn = el('button', 'text-button model-filter-btn');
+            btn.type = 'button';
+            btn.dataset.modelFamily = opt.key;
+            btn.setAttribute('aria-pressed', String(modelFamilyFilter === opt.key));
+            btn.append(document.createTextNode(opt.label + ' '), el('span', 'model-filter-count', String(opt.count)));
+            btn.addEventListener('click', () => {
+              if (!activeModelSummary || modelFamilyFilter === opt.key) return;
+              modelFamilyFilter = opt.key;
+              expandedModelName = null;
+              renderModelBoard(activeModelSummary, modelsExpanded);
+            });
+            familyGroup.append(btn);
+          }
+        } else {
+          for (const btn of familyGroup.children || []) {
+            btn.setAttribute('aria-pressed', String(btn.dataset?.modelFamily === modelFamilyFilter));
+          }
+        }
+      } else {
+        delete familyGroup.dataset.sig;
+        familyGroup.replaceChildren();
+      }
+    }
+
+    put('model-filter-status', '当前显示 ' + fmt(visibleCount) + ' / ' + fmt(totalCount) + ' 款模型');
+  }
+
+  function buildModelDrawer(row, summary, hideCost, drawerId) {
+    const drawer = el('div', 'model-drawer');
+    drawer.id = drawerId;
+    const grid = el('div', hideCost ? 'model-drawer-grid is-pricing-hidden' : 'model-drawer-grid');
+
+    // Column 1: Price Ladder (omitted when pricingHidden)
+    if (!hideCost) {
+      const colPrice = el('div', 'drawer-col drawer-price');
+      colPrice.append(el('h4', 'drawer-title', '单价阶梯标尺（每 1M Token）'));
+      if (row.isOther) {
+        colPrice.append(el('p', 'drawer-note', '多款长尾模型合并统计，未单列统一单价。'));
+      } else if (row.free && !row.rate.inputPerM && !row.rate.outputPerM) {
+        colPrice.append(el('p', 'drawer-note', '官方免费额度，输入、缓存与输出单价均为 $0。'));
+      } else if (row.matched) {
+        const ladder = el('div', 'price-ladder');
+        const maxRate = Math.max(row.rate.outputPerM, row.rate.inputPerM, row.rate.cacheReadPerM, 0.001);
+        const multText = (val, base) => {
+          if (!(base > 0)) return '';
+          const m = val / base;
+          if (m < 0.1) return m.toFixed(2) + '×';
+          if (m < 1) return Number(m.toFixed(2)) + '×';
+          return Number(m.toFixed(1)) + '×';
+        };
+        const cacheDiscount = row.rate.inputPerM > 0 && row.rate.cacheReadPerM < row.rate.inputPerM
+          ? multText(row.rate.cacheReadPerM, row.rate.inputPerM) + ' · 省 ' + Math.round((1 - row.rate.cacheReadPerM / row.rate.inputPerM) * 100) + '%'
+          : '无缓存折扣';
+        const items = [
+          { cls: 'ladder-cache', label: 'Cache Read', price: '$' + trimRate(row.rate.cacheReadPerM), tag: cacheDiscount, val: row.rate.cacheReadPerM },
+          { cls: 'ladder-input', label: 'Input 基准', price: '$' + trimRate(row.rate.inputPerM), tag: '1×', val: row.rate.inputPerM },
+          { cls: 'ladder-output', label: 'Output 输出', price: '$' + trimRate(row.rate.outputPerM), tag: multText(row.rate.outputPerM, row.rate.inputPerM), val: row.rate.outputPerM }
+        ];
+        for (const it of items) {
+          const rEl = el('div', 'ladder-row ' + it.cls);
+          const head = el('div', 'ladder-head');
+          head.append(el('span', 'ladder-label', it.label), el('span', 'ladder-val', it.price + (it.tag ? ' · ' + it.tag : '')));
+          const track = el('span', 'ladder-track');
+          track.setAttribute('aria-hidden', 'true');
+          const fill = document.createElement('i');
+          const pctW = it.val > 0 ? Math.max(2, (it.val / maxRate) * 100) : 0;
+          fill.style.setProperty('--bar-width', pctW.toFixed(1) + '%');
+          track.append(fill);
+          rEl.append(head, track);
+          ladder.append(rEl);
+        }
+        colPrice.append(ladder);
+        if (row.free) {
+          colPrice.append(el('p', 'drawer-note', '免费档按官方付费同款单价列出参考阶梯，实付记为 $0。'));
+        }
+      } else {
+        colPrice.append(el('p', 'drawer-note', '暂未收录该模型的 LiteLLM 公开单价。'));
+      }
+      grid.append(colPrice);
+    }
+
+    // Column 2: Cache & Token Anatomy (always shown)
+    const colTok = el('div', 'drawer-col drawer-tokens');
+    colTok.append(el('h4', 'drawer-title', '缓存与 Token 剖析'));
+    const dl = el('dl', 'drawer-kv');
+    const addKv = (k, v) => {
+      const pair = el('div', 'drawer-kv-item');
+      pair.append(el('dt', '', k), el('dd', '', v));
+      dl.append(pair);
+    };
+    const shareNote = summary.totalTokens > 0 && row.tokens > 0 ? '（占总量 ' + pctExact(row.tokens, summary.totalTokens) + '）' : '';
+    addKv('累计 Token', (row.tokens > 0 ? tokens(row.tokens) : '未记录') + shareNote);
+    addKv('单场峰值', row.peakTokens > 0 ? tokens(row.peakTokens) + ' Token' : '—');
+    if (row.cacheHitRate !== null) {
+      addKv('Prompt 缓存命中率', fmtHitRate(row.cacheHitRate) + '（该模型实测）');
+    } else if (summary.cacheHitRate !== null && !row.isOther && row.tokens > 0) {
+      addKv('Prompt 缓存命中率', '≈ ' + fmtHitRate(summary.cacheHitRate) + '（按样本比例估算）');
+    } else {
+      addKv('Prompt 缓存命中率', '暂无拆分记录');
+    }
+    colTok.append(dl);
+
+    // Mini token split bar inside drawer
+    let dSegs = [];
+    let dSplitText = '';
+    if (row.hasSplit) {
+      dSegs = [
+        { cls: 'mix-cache-read', v: row.cacheReadTokens },
+        { cls: 'mix-input', v: row.inputTokens },
+        { cls: 'mix-output', v: row.outputTokens },
+        { cls: 'mix-cache-write', v: row.cacheWriteTokens }
+      ].filter(s => s.v > 0);
+      const parts = [];
+      if (row.cacheReadTokens > 0) parts.push('缓存 ' + tokens(row.cacheReadTokens));
+      if (row.inputTokens > 0) parts.push('输入 ' + tokens(row.inputTokens));
+      if (row.outputTokens > 0) parts.push('输出 ' + tokens(row.outputTokens));
+      if (row.cacheWriteTokens > 0) parts.push('写入 ' + tokens(row.cacheWriteTokens));
+      dSplitText = '实测拆分：' + parts.join(' · ');
+    } else if (!row.isOther && row.tokens > 0) {
+      const mix = summary.empiricalMix || summary.blendRatio;
+      const crEst = row.tokens * posNum(mix?.cacheRead);
+      const inEst = row.tokens * posNum(mix?.input);
+      const outEst = row.tokens * posNum(mix?.output);
+      const cwEst = row.tokens * posNum(mix?.cacheWrite);
+      dSegs = [
+        { cls: 'mix-cache-read', v: crEst },
+        { cls: 'mix-input', v: inEst },
+        { cls: 'mix-output', v: outEst },
+        { cls: 'mix-cache-write', v: cwEst }
+      ].filter(s => s.v > 0);
+      dSplitText = '估算拆分：缓存 ≈ ' + tokens(crEst) + ' · 输入 ≈ ' + tokens(inEst) + ' · 输出 ≈ ' + tokens(outEst);
+    }
+    if (dSegs.length) {
+      const bar = el('span', 'drawer-mix-bar');
+      bar.setAttribute('aria-hidden', 'true');
+      for (const s of dSegs) {
+        const piece = el('i', 'mix-seg ' + s.cls);
+        piece.style.flexGrow = String(s.v);
+        bar.append(piece);
+      }
+      colTok.append(bar, el('p', 'drawer-note', dSplitText));
+    }
+    grid.append(colTok);
+
+    // Column 3: Uncached vs Actual Cost Comparison (omitted when pricingHidden)
+    if (!hideCost) {
+      const colCmp = el('div', 'drawer-col drawer-compare');
+      colCmp.append(el('h4', 'drawer-title', '无缓存 vs 实付对比'));
+      if (row.free) {
+        const list = el('dl', 'drawer-kv');
+        const addC = (k, v, cls) => {
+          const pair = el('div', 'drawer-kv-item' + (cls ? ' ' + cls : ''));
+          pair.append(el('dt', '', k), el('dd', '', v));
+          list.append(pair);
+        };
+        addC('当前实付', '$0（官方免费档）', 'is-actual');
+        if (row.listUsd > 0) {
+          addC('按付费同款折算', fmtUsd(row.listUsd) + ' · 约 ' + fmtCny(row.listCny));
+        } else {
+          addC('API 账单影响', '零 API 账单消耗');
+        }
+        colCmp.append(list);
+      } else if (row.actualUsd > 0) {
+        const list = el('dl', 'drawer-kv');
+        const addC = (k, v, cls) => {
+          const pair = el('div', 'drawer-kv-item' + (cls ? ' ' + cls : ''));
+          pair.append(el('dt', '', k), el('dd', '', v));
+          list.append(pair);
+        };
+        addC('无缓存全价', fmtUsd(row.noCacheUsd) + ' · 约 ' + fmtCny(row.noCacheCny));
+        if (row.cacheSavedUsd > 0) {
+          const savePct = row.noCacheUsd > 0 ? ((row.cacheSavedUsd / row.noCacheUsd) * 100).toFixed(1) + '%' : '';
+          addC('Prompt 缓存省下', '-' + fmtUsd(row.cacheSavedUsd) + (savePct ? '（省 ' + savePct + '）' : ''), 'is-saved');
+        }
+        const mult = row.noCacheUsd > row.actualUsd * 1.05 ? ' · 压缩 ' + (row.noCacheUsd / row.actualUsd).toFixed(1) + '×' : '';
+        addC('等价实付', fmtUsd(row.actualUsd) + ' · 约 ' + fmtCny(row.actualCny) + mult, 'is-actual');
+        colCmp.append(list);
+        if (row.noCacheUsd > 0) {
+          const cmpBar = el('span', 'drawer-compare-bar');
+          cmpBar.setAttribute('aria-hidden', 'true');
+          const aSeg = el('i', 'cost-seg cost-seg-actual');
+          aSeg.style.setProperty('--bar-width', ((row.actualUsd / row.noCacheUsd) * 100).toFixed(2) + '%');
+          cmpBar.append(aSeg);
+          if (row.cacheSavedUsd > 0) {
+            const sSeg = el('i', 'cost-seg cost-seg-saved');
+            sSeg.style.setProperty('--bar-width', ((row.cacheSavedUsd / row.noCacheUsd) * 100).toFixed(2) + '%');
+            cmpBar.append(sSeg);
+          }
+          colCmp.append(cmpBar);
+        }
+      } else {
+        colCmp.append(el('p', 'drawer-note', '该项暂无计入估值的 API 费用记录。'));
+      }
+      grid.append(colCmp);
+    }
+
+    drawer.append(grid);
+    return drawer;
+  }
+
+  function syncExpandedModelRows() {
+    const board = get('model-board');
+    if (!board) return;
+    for (const wrap of board.children || []) {
+      const isOpen = Boolean(expandedModelName && wrap.dataset?.model === expandedModelName);
+      if (wrap.dataset) wrap.dataset.expanded = String(isOpen);
+      wrap.classList?.toggle('is-expanded', isOpen);
+      const toggleBtn = wrap.children?.[0];
+      const drawer = wrap.children?.[1];
+      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(isOpen));
+      if (drawer) drawer.hidden = !isOpen;
+    }
+  }
+
+  function toggleModelRow(modelName) {
+    expandedModelName = expandedModelName === modelName ? null : modelName;
+    syncExpandedModelRows();
   }
 
   function renderModelBoard(summary, expanded) {
@@ -703,36 +1291,60 @@
     const board = get('model-board');
     const toggle = get('all-models');
     if (!wrap || !board) return;
-    const rows = summary.rows;
-    if (!rows.length) {
+    normalizeModelControlsState(summary);
+    const allRows = summary.rows;
+    if (!allRows.length) {
       wrap.hidden = true;
+      hide('model-controls', true);
       return;
     }
     wrap.hidden = false;
     const hideCost = Boolean(summary.pricingHidden);
+    const isNoCache = !hideCost && costCompareMode === 'nocache' && summary.totalCacheSavedUsd > 0;
     wrap.classList.toggle('is-pricing-hidden', hideCost);
-    const headCols = wrap.querySelectorAll('.model-board-head > span');
+    wrap.classList.toggle('is-nocache-mode', isNoCache);
+    const headCols = wrap.querySelectorAll?.('.model-board-head > span') || [];
     headCols.forEach((col, i) => { if (i >= 3) col.hidden = hideCost; });
+    put('model-col-cost-head', isNoCache ? '无缓存全价' : '估算价值');
     board.replaceChildren();
 
+    const filtered = getFilteredSortedRows(summary);
+    const shouldSlice = !expanded && modelFamilyFilter === 'all' && filtered.length > MODEL_PREVIEW_COUNT;
+    const visible = shouldSlice ? filtered.slice(0, MODEL_PREVIEW_COUNT) : filtered;
+    const totalItemized = allRows.filter(r => !r.isOther).length || allRows.length;
+    const visibleItemized = visible.filter(r => !r.isOther).length || visible.length;
+    renderModelControls(summary, visibleItemized, totalItemized);
+
     const P = globalThis.WrappedPricing;
-    const visible = expanded ? rows : rows.slice(0, MODEL_PREVIEW_COUNT);
-    const maxSessions = Math.max(1, ...rows.map(row => row.sessions));
-    const maxCost = Math.max(0.0001, ...rows.map(row => row.actualUsd));
+    const maxSessions = Math.max(1, ...filtered.map(row => row.sessions));
+    const maxCostScale = Math.max(0.0001, ...filtered.map(row => Math.max(row.noCacheUsd, row.actualUsd)));
 
     visible.forEach((row, index) => {
-      const item = el('div', 'model-row');
-      item.setAttribute('role', 'listitem');
+      const isOpen = expandedModelName === row.name;
+      const drawerId = 'model-drawer-' + index;
+      const rowWrap = el('div', isOpen ? 'model-row-wrap is-expanded' : 'model-row-wrap');
+      rowWrap.setAttribute('role', 'listitem');
+      rowWrap.dataset.model = row.name;
+      rowWrap.dataset.expanded = String(isOpen);
+
+      const item = el('button', 'model-row model-row-toggle');
+      item.type = 'button';
+      item.setAttribute('aria-expanded', String(isOpen));
+      item.setAttribute('aria-controls', drawerId);
+      item.addEventListener('click', () => toggleModelRow(row.name));
 
       // 1. Model Identity
-      const cId = el('div', 'model-cell model-id');
+      const cId = el('span', 'model-cell model-id');
       cId.append(el('span', 'model-rank', row.isOther ? '—' : String(index + 1).padStart(2, '0')));
-      const meta = el('div', 'model-meta');
-      const nameLine = el('div', 'model-name-line');
+      const meta = el('span', 'model-meta');
+      const nameLine = el('span', 'model-name-line');
       nameLine.append(el('span', 'model-name', row.name));
       if (row.family && row.family !== 'Other') nameLine.append(el('span', 'model-family', row.family));
       if (row.free) nameLine.append(el('span', 'model-tag', '免费档'));
       else if (!row.isOther && !row.matched && row.tokens > 0) nameLine.append(el('span', 'model-tag', '未收录定价'));
+      const chevron = el('span', 'model-chevron', '▾');
+      chevron.setAttribute('aria-hidden', 'true');
+      nameLine.append(chevron);
       meta.append(nameLine);
       if (row.peakTokens > 0) {
         meta.append(el('span', 'model-sub', '单场峰值 ' + tokens(row.peakTokens) + ' Token'));
@@ -740,7 +1352,7 @@
       cId.append(meta);
 
       // 2. Sessions
-      const cSess = el('div', 'model-cell model-sessions');
+      const cSess = el('span', 'model-cell model-sessions');
       cSess.append(
         el('span', 'cell-k', '会话数'),
         el('span', 'cell-v', row.sessions > 0 ? fmt(row.sessions) + ' 场' : '—')
@@ -755,7 +1367,7 @@
       }
 
       // 3. Tokens
-      const cTok = el('div', 'model-cell model-tokens');
+      const cTok = el('span', 'model-cell model-tokens');
       cTok.append(
         el('span', 'cell-k', 'Token 额度'),
         el('span', 'cell-v', row.tokens > 0 ? tokens(row.tokens) : '—')
@@ -783,7 +1395,7 @@
       }
 
       // 4. LiteLLM Unit Price
-      const cUnit = el('div', 'model-cell model-unit');
+      const cUnit = el('span', 'model-cell model-unit');
       cUnit.hidden = hideCost;
       if (!hideCost) {
         const unitText = row.isOther ? '混合汇总' : (P?.formatUnitPrice ? P.formatUnitPrice(row.rate) : (row.free ? '免费档' : '—'));
@@ -800,11 +1412,11 @@
         }
       }
 
-      // 5. Estimated Value
-      const cCost = el('div', 'model-cell model-cost');
+      // 5. Estimated Value (dual-segment stacked micro-bar + What-If no-cache mode)
+      const cCost = el('span', 'model-cell model-cost');
       cCost.hidden = hideCost;
       if (!hideCost) {
-        cCost.append(el('span', 'cell-k', '估算价值'));
+        cCost.append(el('span', 'cell-k', isNoCache ? '无缓存全价' : '估算价值'));
         if (row.free) {
           cCost.append(el('strong', 'cell-v', '$0'));
           cCost.append(el('span', 'cell-sub', row.listUsd > 0 ? '免费档 · 折算 ' + fmtUsd(row.listUsd) : '免费档 · 零 API 账单'));
@@ -812,17 +1424,31 @@
           cCost.append(el('strong', 'cell-v', '—'));
           cCost.append(el('span', 'cell-sub', '无 Token 用量'));
         } else if (row.actualUsd > 0) {
-          cCost.append(el('strong', 'cell-v', fmtUsd(row.actualUsd)));
-          const basisNote = row.basis === 'estimated' ? ' · 估算' : '';
-          cCost.append(el('span', 'cell-sub', '约 ' + fmtCny(row.actualCny) + basisNote));
-          if (row.cacheSavedUsd > 0) {
-            cCost.append(el('span', 'cell-sub model-cache-save', '缓存省 ' + fmtUsd(row.cacheSavedUsd)));
+          if (isNoCache) {
+            const mult = row.actualUsd > 0 ? row.noCacheUsd / row.actualUsd : 1;
+            cCost.append(el('strong', 'cell-v is-nocache', fmtUsd(row.noCacheUsd)));
+            cCost.append(el('span', 'cell-sub', '约 ' + fmtCny(row.noCacheCny) + (mult > 1.05 ? ' · ' + mult.toFixed(1) + '×' : '')));
+            if (row.cacheSavedUsd > 0) {
+              cCost.append(el('span', 'cell-sub model-cache-save', '实付 ' + fmtUsd(row.actualUsd) + ' · 缓存省 ' + fmtUsd(row.cacheSavedUsd)));
+            }
+          } else {
+            cCost.append(el('strong', 'cell-v', fmtUsd(row.actualUsd)));
+            const basisNote = row.basis === 'estimated' ? ' · 估算' : '';
+            cCost.append(el('span', 'cell-sub', '约 ' + fmtCny(row.actualCny) + basisNote));
+            if (row.cacheSavedUsd > 0) {
+              cCost.append(el('span', 'cell-sub model-cache-save', '缓存省 ' + fmtUsd(row.cacheSavedUsd)));
+            }
           }
-          const bar = el('span', 'cell-bar cell-bar-cost');
+          const bar = el('span', isNoCache ? 'cell-bar cell-bar-cost is-nocache-mode' : 'cell-bar cell-bar-cost');
           bar.setAttribute('aria-hidden', 'true');
-          const fill = document.createElement('i');
-          fill.style.setProperty('--bar-width', (row.actualUsd / maxCost * 100).toFixed(2) + '%');
-          bar.append(fill);
+          const fillActual = el('i', 'cost-seg cost-seg-actual');
+          fillActual.style.setProperty('--bar-width', (row.actualUsd / maxCostScale * 100).toFixed(2) + '%');
+          bar.append(fillActual);
+          if (row.cacheSavedUsd > 0) {
+            const fillSaved = el('i', 'cost-seg cost-seg-saved');
+            fillSaved.style.setProperty('--bar-width', (row.cacheSavedUsd / maxCostScale * 100).toFixed(2) + '%');
+            bar.append(fillSaved);
+          }
           cCost.append(bar);
         } else {
           cCost.append(el('strong', 'cell-v', '—'));
@@ -831,20 +1457,23 @@
       }
 
       item.append(cId, cSess, cTok, cUnit, cCost);
-      board.append(item);
+      const drawer = buildModelDrawer(row, summary, hideCost, drawerId);
+      drawer.hidden = !isOpen;
+      rowWrap.append(item, drawer);
+      board.append(rowWrap);
     });
 
     if (toggle) {
-      const hasMore = rows.length > MODEL_PREVIEW_COUNT;
+      const hasMore = modelFamilyFilter === 'all' && filtered.length > MODEL_PREVIEW_COUNT;
       toggle.hidden = !hasMore;
       toggle.setAttribute('aria-expanded', String(expanded));
-      const hasOther = rows.some(r => r.isOther);
-      const itemized = rows.filter(r => !r.isOther).length;
+      const hasOther = filtered.some(r => r.isOther);
+      const itemized = filtered.filter(r => !r.isOther).length;
       toggle.textContent = expanded
         ? '收起模型列表 ↑'
         : hasOther
           ? '展开全部 ' + summary.namedCount + ' 款模型（' + itemized + ' 项明细 + 长尾）↓'
-          : '展开全部 ' + rows.length + ' 个模型 ↓';
+          : '展开全部 ' + filtered.length + ' 个模型 ↓';
     }
   }
 
@@ -853,17 +1482,23 @@
     const hasAny = Boolean(archive || summary.rows.length || summary.withModel || summary.withTokens || summary.totalTokens);
     hide('model-story', !hasAny);
     activeModelSummary = summary;
-    modelsExpanded = false;
 
     if (!hasAny) {
       for (const k of ['model-label', 'model-hero', 'model-copy', 'model-basis']) put(k, '');
       hide('model-valuation', true);
       hide('cache-band', true);
+      hide('cache-matrix-wrap', true);
+      get('cache-matrix')?.replaceChildren();
       hide('cache-savings', true);
+      hide('cache-waterfall', true);
+      get('cache-waterfall')?.replaceChildren();
+      hide('cost-compare-toggle', true);
       hide('token-mix', true);
+      hide('model-controls', true);
       hide('model-board-wrap', true);
       hide('model-method', true);
     } else {
+      normalizeModelControlsState(summary);
       const nModels = summary.namedCount;
       const leadSess = summary.leadBySessions;
       const leadTok = summary.leadByTokens;
@@ -898,29 +1533,12 @@
       }
       put('model-copy', copyParts.length ? copyParts.join('；') + '。' : '');
 
-      // Valuation callout
+      // Valuation callout (supports What-If actual vs no-cache mode)
       const showVal = !summary.pricingHidden && (summary.totalUsd > 0 || summary.totalListUsd > 0);
-      hide('model-valuation', !showVal);
-      if (showVal) {
-        const usd = summary.totalUsd > 0 ? summary.totalUsd : summary.totalListUsd;
-        const cny = usd * summary.fx;
-        put('model-val-eyebrow', summary.pricingSource + ' 公开单价估值 · ' + summary.pricingDate);
-        put('model-val-usd', fmtUsd(usd));
-        put('model-val-cny', '约 ' + fmtCny(cny) + '（1 USD ≈ ' + summary.fx + ' CNY）');
-        const notes = [];
-        if (summary.pricedCount > 0) notes.push(fmt(summary.pricedCount) + ' 款可定价模型');
-        notes.push(costBasisShort(summary));
-        if (summary.freeCount > 0) notes.push(fmt(summary.freeCount) + ' 款免费档未计入实付');
-        if (summary.unpricedCount > 0) notes.push(fmt(summary.unpricedCount) + ' 款未收录单价');
-        put('model-val-note', notes.join(' · '));
-      } else {
-        put('model-val-usd', '—');
-        put('model-val-cny', '');
-        put('model-val-note', '');
-      }
+      renderModelValuation(summary);
 
       renderTokenMix(summary);
-      renderModelBoard(summary, false);
+      renderModelBoard(summary, modelsExpanded);
 
       // Basis & Methodology disclosure
       const basisParts = [];
@@ -989,14 +1607,6 @@
       parent.append(el('span', 'roast-hl', bestTerm));
       pos = bestIdx + bestTerm.length;
     }
-  }
-
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  function svgEl(tag, attrs, text) {
-    const node = document.createElementNS(SVG_NS, tag);
-    if (attrs) for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-    if (text != null) node.textContent = String(text);
-    return node;
   }
 
   function buildAdviceDiagram(item) {
@@ -1271,11 +1881,24 @@
   }
 
   function draw(r) {
-    const sameReport = Boolean(active && active.year === r.year && active.total === r.total);
+    const sameReport = Boolean(
+      active &&
+      active.year === r.year &&
+      active.total === r.total &&
+      active.sessions === r.sessions &&
+      Boolean(active.archive) === Boolean(r.archive) &&
+      (active.archive?.tokens || active.insights?.tokens || 0) === (r.archive?.tokens || r.insights?.tokens || 0)
+    );
     active = r;
     if (!sameReport) {
       activeVoiceKey = 'intents';
       selectedTracePhrase = '';
+      costCompareMode = 'actual';
+      modelSortKey = 'tokens';
+      modelFamilyFilter = 'all';
+      expandedModelName = null;
+      modelsExpanded = false;
+      pinnedMixFocus = '';
     }
     put('notes-title', r.archive ? '这半年的三个发现。' : '我的智能体读到了什么');
     hide('reading-notes', !r.notes?.length);
@@ -1331,6 +1954,31 @@
   bindTraceButton(get('signature-trace'));
   for (const tab of document.querySelectorAll('[data-voice]')) tab.addEventListener('click', () => chart(tab.dataset.voice));
   for (const tab of document.querySelectorAll('[data-tone]')) tab.addEventListener('click', () => renderTone(tab.dataset.tone));
+  function setCostCompareMode(mode) {
+    if (!activeModelSummary || activeModelSummary.pricingHidden || activeModelSummary.totalCacheSavedUsd <= 0) return;
+    const next = mode === 'nocache' ? 'nocache' : 'actual';
+    if (costCompareMode === next) return;
+    costCompareMode = next;
+    renderModelValuation(activeModelSummary);
+    renderCacheWaterfall(activeModelSummary);
+    renderModelBoard(activeModelSummary, modelsExpanded);
+  }
+
+  for (const btn of document.querySelectorAll('[data-cost-mode]')) {
+    if (!btn.dataset.costBound) {
+      btn.dataset.costBound = '1';
+      btn.addEventListener('click', () => setCostCompareMode(btn.dataset.costMode));
+    }
+  }
+  get('model-board')?.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && expandedModelName) {
+      const board = get('model-board');
+      const openWrap = [...(board?.children || [])].find(w => w.dataset?.model === expandedModelName);
+      expandedModelName = null;
+      syncExpandedModelRows();
+      openWrap?.children?.[0]?.focus?.();
+    }
+  });
   get('all-models')?.addEventListener('click', () => {
     if (!activeModelSummary) return;
     modelsExpanded = !modelsExpanded;
@@ -1338,5 +1986,5 @@
     get('all-models')?.focus();
   });
 
-  globalThis.WrappedStory = { draw, quote, summarizeModels };
+  globalThis.WrappedStory = { draw, quote, summarizeModels, setCostCompareMode };
 })();

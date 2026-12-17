@@ -577,7 +577,7 @@
     for (const item of clean) {
       const row = el('div', isSpine ? 'spine-row' : 'insp-bar-row');
       const label = el('span', isSpine ? 'spine-label' : 'insp-bar-label', cleanStr(item.name));
-      label.title = cleanStr(item.name);
+      label.title = cleanStr(item.fullName || item.name);
       const val = el('span', isSpine ? 'spine-val' : 'insp-bar-val', fmt(item.count) + (unit ? ' ' + unit : ''));
       const track = el('span', isSpine ? 'spine-track' : 'insp-bar-track');
       track.setAttribute('aria-hidden', 'true');
@@ -636,12 +636,14 @@
     prefs: { projects: true, pricing: true, traces: true }
   };
 
-  // ─── Portfolio Constellation State ───
+  // ─── Portfolio Constellation & Bento Gallery State ───
   const pf = {
     report: null,
     data: null,
     activeCategory: 'all',
+    sortBy: 'inputs', // 'inputs' | 'sessions'
     selectedId: null, // project id or null (overview)
+    expandedId: null, // currently expanded bento card drawer id or null
     hoveredId: null,
     focusedNodeIdx: 0,
     layout: null,
@@ -658,6 +660,7 @@
     nodeEls: [],
     nodeMap: new Map(),
     listButtons: new Map(),
+    cardRefs: new Map(),
     prefs: { projects: true, pricing: true, traces: true }
   };
 
@@ -1910,10 +1913,38 @@
     return pf.data.projects.length === 0;
   }
 
+  function classifyBentoTier(index, total) {
+    if (!(total > 0) || index < 0 || index >= total) return 'standard';
+    if (total === 1) return 'lead';
+    if (total % 2 === 1) return index === 0 ? 'lead' : 'standard';
+    return index < 2 ? 'featured' : 'standard';
+  }
+
+  function categoryToneName(cat) {
+    if (cat === 'website') return 'aqua';
+    if (cat === 'agent-tool') return 'orchid';
+    return 'violet';
+  }
+
+  function safeDomToken(raw, idx = 0) {
+    const cleaned = cleanStr(raw).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+    return cleaned || `item-${idx + 1}`;
+  }
+
   function getFilteredProjects() {
     if (!pf.data || isPortfolioRedacted()) return [];
     if (pf.activeCategory === 'all') return pf.data.projects;
     return pf.data.projects.filter(p => p.category === pf.activeCategory);
+  }
+
+  function getSortedFilteredProjects() {
+    const list = getFilteredProjects().slice();
+    if (pf.sortBy === 'sessions') {
+      list.sort((a, b) => b.sessions - a.sessions || b.inputs - a.inputs || a.name.localeCompare(b.name));
+    } else {
+      list.sort((a, b) => b.inputs - a.inputs || b.sessions - a.sessions || a.name.localeCompare(b.name));
+    }
+    return list;
   }
 
   function stopPortfolioRaf() {
@@ -2006,30 +2037,82 @@
 
   function renderRedactedDirections() {
     const directEl = get('pf-directions');
-    const dirHost = directEl || get('pf-list');
+    const dirHost = directEl || get('pf-list') || get('portfolio-list');
     if (!dirHost || !pf.data) return;
     dirHost.replaceChildren();
     dirHost.hidden = false;
 
-    const target = directEl ? dirHost : el('div', 'pf-dist-grid');
+    const dirs = pf.data.directions || [];
+    const tones = ['violet', 'aqua', 'orchid'];
 
-    // Panel 1: Direction distribution (zero project names)
-    const dirCard = el('div', 'pf-dist-item');
-    dirCard.append(el('h4', 'insp-group-title', '按协作方向分布'));
-    const dirRows = pf.data.directions.map(d => ({
-      name: d.projects > 0 ? `${d.name}（${fmt(d.projects)} 工程）` : d.name,
-      count: d.inputs || d.projects
-    }));
-    const dirBars = buildMiniBars(dirRows, { unit: pf.data.directions.some(d => d.inputs > 0) ? '次' : '个', barTone: 'violet', maxItems: 8 });
-    if (dirBars) {
-      dirCard.append(dirBars);
-    } else {
-      dirCard.append(el('p', 'insp-note', '暂无方向分布数据。'));
+    if (dirs.length) {
+      const useInputs = dirs.some(d => d.inputs > 0);
+      const totalVal = Math.max(1, dirs.reduce((s, d) => s + (useInputs ? posNum(d.inputs) : posNum(d.projects)), 0));
+      const maxVal = Math.max(1, ...dirs.map(d => (useInputs ? posNum(d.inputs) : posNum(d.projects))));
+
+      const grid = el('div', 'pf-directions-bento portfolio-bento is-redacted is-full');
+      grid.setAttribute('role', 'list');
+      grid.setAttribute('aria-label', '按协作方向分布');
+      grid.dataset.count = String(dirs.length);
+      grid.dataset.parity = dirs.length % 2 === 1 ? 'odd' : 'even';
+
+      dirs.forEach((d, idx) => {
+        const tier = classifyBentoTier(idx, dirs.length);
+        const tone = tones[idx % tones.length];
+        const metricVal = useInputs ? posNum(d.inputs) : posNum(d.projects);
+
+        const card = el('article', 'portfolio-card is-direction');
+        card.setAttribute('role', 'listitem');
+        if (tier === 'lead') card.classList.add('is-lead');
+        else if (tier === 'featured') card.classList.add('is-featured');
+        card.dataset.tier = tier;
+        card.dataset.tone = tone;
+        card.style.setProperty('--card-accent', `var(--${tone})`);
+
+        const head = el('div', 'portfolio-card-head');
+        const kicker = el('div', 'portfolio-card-kicker');
+        const cat = el('span', 'portfolio-card-cat');
+        const dot = el('i', 'portfolio-card-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        cat.append(dot, el('span', 'portfolio-card-cat-label', '协作方向'));
+        kicker.append(
+          el('span', 'portfolio-card-index', String(idx + 1).padStart(2, '0')),
+          cat
+        );
+
+        const metric = el('div', 'portfolio-card-metric');
+        metric.append(
+          el('strong', 'portfolio-card-hero-val', useInputs ? `${fmt(d.inputs)} 次` : `${fmt(d.projects)} 个`),
+          el('span', 'portfolio-card-sub-val', d.sessions > 0 ? `${fmt(d.sessions)} 场` : (d.projects > 0 ? `${fmt(d.projects)} 工程` : pctText(metricVal, totalVal)))
+        );
+        head.append(kicker, metric);
+
+        const body = el('div', 'portfolio-card-body');
+        body.append(el('h4', 'portfolio-card-title', d.name));
+        const parts = [];
+        if (d.projects > 0) parts.push(`覆盖 ${fmt(d.projects)} 个工程`);
+        if (d.sessions > 0) parts.push(`${fmt(d.sessions)} 场会话`);
+        parts.push(`占比 ${pctText(metricVal, totalVal)}`);
+        body.append(el('p', 'portfolio-card-desc', parts.join(' · ')));
+
+        const bar = el('div', 'portfolio-card-bar');
+        bar.setAttribute('aria-hidden', 'true');
+        bar.dataset.tone = tone;
+        const fill = el('i', 'portfolio-card-bar-fill');
+        fill.style.setProperty('--bar-width', clamp((metricVal / maxVal) * 100, 3, 100).toFixed(1) + '%');
+        fill.style.setProperty('--bar-color', `var(--${tone})`);
+        bar.append(fill);
+        body.append(bar);
+
+        card.append(head, body);
+        grid.append(card);
+      });
+
+      dirHost.append(grid);
     }
-    target.append(dirCard);
 
-    // Panel 2: Deliverable morphology breakdown (zero project names)
-    const delivCard = el('div', 'pf-dist-item');
+    // Deliverable morphology breakdown (zero project names, spans full width)
+    const delivCard = el('div', 'pf-dist-item pf-dist-morph is-full');
     delivCard.append(el('h4', 'insp-group-title', '按交付形态分布'));
     const d = pf.data.deliverables;
     const morphRows = [
@@ -2045,9 +2128,7 @@
       delivCard.append(el('p', 'insp-note', '当前记录仅汇总总工程计数，未细分交付形态。'));
     }
     delivCard.append(el('p', 'insp-note', '本视图严格遵循本地隐私边界，不包含任何具体工程名、本地路径或链接。'));
-    target.append(delivCard);
-
-    if (!directEl) dirHost.append(target);
+    dirHost.append(delivCard);
   }
 
   function renderPortfolioFilters() {
@@ -2074,9 +2155,12 @@
         pf.activeCategory = cat.id;
         pf.hoveredId = null;
         pf.focusedNodeIdx = 0;
-        const vis = getFilteredProjects();
+        const vis = getSortedFilteredProjects();
         if (!vis.some(p => p.id === pf.selectedId)) {
           pf.selectedId = vis[0]?.id || null;
+        }
+        if (!vis.some(p => p.id === pf.expandedId)) {
+          pf.expandedId = null;
         }
         renderPortfolioFilters();
         renderPortfolioList();
@@ -2624,21 +2708,73 @@
     startPortfolioRafIfNeeded();
   }
 
-  function selectPortfolioProject(projectId, { firePulse = true } = {}) {
+  function syncPortfolioCardStates() {
+    for (const [id, ref] of pf.cardRefs.entries()) {
+      const isActive = id === pf.selectedId;
+      const isExpanded = id === pf.expandedId;
+      ref.card.classList.toggle('is-active', isActive);
+      ref.card.classList.toggle('is-expanded', isExpanded);
+      ref.trigger.setAttribute('aria-expanded', String(isExpanded));
+      if (ref.drawer) ref.drawer.hidden = !isExpanded;
+      if (ref.cue) ref.cue.textContent = isExpanded ? '收起 ▴' : '明细 ▾';
+    }
+    for (const [id, btn] of pf.listButtons.entries()) {
+      if (!pf.cardRefs.has(id)) {
+        btn.setAttribute('aria-pressed', String(id === pf.selectedId));
+      }
+    }
+  }
+
+  function selectPortfolioProject(projectId, { firePulse = true, keepDrawer = false } = {}) {
     pf.selectedId = projectId || null;
+    if (!keepDrawer && pf.expandedId && pf.expandedId !== pf.selectedId) {
+      pf.expandedId = null;
+    }
     const idx = pf.nodeEls.findIndex(elNode => elNode.dataset.projectId === projectId);
     if (idx >= 0) {
       pf.focusedNodeIdx = idx;
       setRovingFocus(pf.nodeEls, idx, false);
     }
-    for (const [id, btn] of pf.listButtons.entries()) {
-      btn.setAttribute('aria-pressed', String(id === pf.selectedId));
-    }
+    syncPortfolioCardStates();
     updatePortfolioSvgStyles();
     renderPortfolioInspector();
     if (pf.layout) {
       if (firePulse && pf.selectedId) launchPortfolioWave(pf.layout, pf.selectedId);
       drawPortfolioCanvas(pf.layout, Math.min((hasDom() && window.devicePixelRatio) || 1, 2), nowMs());
+    }
+  }
+
+  function togglePortfolioDrawer(projectId) {
+    if (!projectId) return;
+    if (pf.expandedId === projectId) {
+      pf.expandedId = null;
+      syncPortfolioCardStates();
+      return;
+    }
+    pf.expandedId = projectId;
+    selectPortfolioProject(projectId, { firePulse: true, keepDrawer: true });
+  }
+
+  function locatePortfolioInConstellation(projectId) {
+    if (!projectId) return;
+    selectPortfolioProject(projectId, { firePulse: true, keepDrawer: true });
+    if (!hasDom()) return;
+    const stage = get('pf-stage') || get('portfolio-stage');
+    const stageRect = stage && typeof stage.getBoundingClientRect === 'function' ? stage.getBoundingClientRect() : null;
+    const stageVisible = Boolean(stageRect && stageRect.width > 0 && stageRect.height > 0);
+    const scrollTarget = stageVisible ? stage : (get('pf-workbench') || get('portfolio-studio'));
+    if (scrollTarget && typeof scrollTarget.scrollIntoView === 'function') {
+      scrollTarget.scrollIntoView({
+        behavior: isReducedMotion() ? 'auto' : 'smooth',
+        block: 'center'
+      });
+    }
+    if (stageVisible) {
+      const idx = pf.nodeEls.findIndex(elNode => elNode.dataset.projectId === projectId);
+      if (idx >= 0) {
+        pf.focusedNodeIdx = idx;
+        setRovingFocus(pf.nodeEls, idx, true);
+      }
     }
   }
 
@@ -2814,83 +2950,339 @@
     host.append(actions);
   }
 
-  function renderPortfolioList() {
-    const listEl = get('pf-list');
-    if (!listEl || !pf.data) return;
-    listEl.replaceChildren();
-    pf.listButtons.clear();
+  function renderPortfolioSortControls() {
+    const listWrap = get('pf-list-wrap');
+    const headEl = listWrap && typeof listWrap.querySelector === 'function' ? listWrap.querySelector('.pf-list-head') : null;
+    const listEl = get('pf-list') || get('portfolio-list');
+    const hostParent = headEl || (listEl && listEl.parentNode) || null;
+    if (!hostParent) return;
 
-    const visible = getFilteredProjects();
-    const titleEl = get('pf-list-title');
-    if (titleEl) {
-      const catLabel = CATEGORY_MAP.get(pf.activeCategory)?.label || '全部';
-      titleEl.textContent = catLabel === '全部'
-        ? `全部 ${visible.length} 个代表工程目录`
-        : `${catLabel}（${visible.length} 个）`;
-    }
-
-    if (!visible.length) {
-      listEl.append(el('p', 'empty-chart', '该分类下暂无公开展示的工程。'));
+    let sortWrap = get('pf-sort');
+    if (!sortWrap) {
+      sortWrap = el('div', 'portfolio-sort');
+      sortWrap.id = 'pf-sort';
+      sortWrap.setAttribute('role', 'group');
+      sortWrap.setAttribute('aria-label', '工程排序');
+      const sortOpts = [
+        { id: 'inputs', label: '按输入量' },
+        { id: 'sessions', label: '按会话数' }
+      ];
+      for (const opt of sortOpts) {
+        const btn = el('button', 'text-button portfolio-sort-btn', opt.label);
+        btn.type = 'button';
+        btn.dataset.sort = opt.id;
+        btn.setAttribute('aria-pressed', String(pf.sortBy === opt.id));
+        btn.addEventListener('click', () => {
+          if (pf.sortBy === opt.id) return;
+          pf.sortBy = opt.id;
+          renderPortfolioSortControls();
+          renderPortfolioList();
+        });
+        sortWrap.append(btn);
+      }
+      if (headEl) {
+        headEl.append(sortWrap);
+      } else if (listEl && listEl.parentNode) {
+        listEl.parentNode.insertBefore(sortWrap, listEl);
+      }
       return;
     }
 
-    const maxInputs = Math.max(1, ...visible.map(p => posNum(p.inputs)));
+    const buttons = typeof sortWrap.querySelectorAll === 'function' ? sortWrap.querySelectorAll('[data-sort]') : [];
+    for (const btn of buttons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.sort === pf.sortBy));
+    }
+  }
+
+  function buildPortfolioDrawer(p, { drawerId, portfolioTotalInputs, portfolioTotalSessions }) {
+    const drawer = el('div', 'portfolio-card-drawer');
+    drawer.id = drawerId;
+    drawer.setAttribute('role', 'region');
+    drawer.setAttribute('aria-label', `${p.name} 工程明细`);
+    drawer.hidden = p.id !== pf.expandedId;
+
+    // 4-cell even metric grid (ZERO orphan risk on 2-col or 4-col layouts)
+    const catMeta = CATEGORY_MAP.get(p.category);
+    const sharePct = pctText(p.inputs, portfolioTotalInputs);
+    const sessionSharePct = pctText(p.sessions, portfolioTotalSessions);
+    const statsGrid = el('div', 'portfolio-drawer-stats');
+    const statItems = [
+      { k: '分类与形态', v: p.deliverableType || (catMeta ? catMeta.short : '工程') },
+      { k: '协作方向', v: p.direction || '综合' },
+      { k: '工程投入占比', v: `${sharePct}（${fmt(p.inputs)} 次）` },
+      { k: '关联会话', v: `${fmt(p.sessions)} 场（${sessionSharePct}）` }
+    ];
+    for (const s of statItems) {
+      const cell = el('div', 'portfolio-drawer-stat');
+      cell.append(
+        el('span', 'portfolio-drawer-stat-k', s.k),
+        el('strong', 'portfolio-drawer-stat-v', s.v)
+      );
+      statsGrid.append(cell);
+    }
+    drawer.append(statsGrid);
+
+    // Tool/Agent & Top Model distribution bars
+    const hasTools = p.tools.length > 0;
+    const hasModels = p.models.length > 0;
+    if (hasTools || hasModels) {
+      const barsGrid = el('div', 'portfolio-drawer-grid');
+      if (!(hasTools && hasModels)) barsGrid.classList.add('is-single');
+
+      if (hasTools) {
+        const col = el('div', 'portfolio-drawer-col');
+        col.dataset.col = 'tools';
+        if (!hasModels) col.classList.add('is-full');
+        col.append(el('h5', 'portfolio-drawer-title', '主力智能体分布'));
+        const bars = buildMiniBars(p.tools, { unit: '条', barTone: 'violet', maxItems: 4 });
+        if (bars) col.append(bars);
+        barsGrid.append(col);
+      }
+
+      if (hasModels) {
+        const col = el('div', 'portfolio-drawer-col');
+        col.dataset.col = 'models';
+        if (!hasTools) col.classList.add('is-full');
+        col.append(el('h5', 'portfolio-drawer-title', '高频模型分布'));
+        const modelRows = p.models.map(m => ({
+          name: shortModelLabel(m.name),
+          fullName: m.name,
+          count: m.count
+        }));
+        const bars = buildMiniBars(modelRows, { unit: '条', barTone: 'aqua', maxItems: 4 });
+        if (bars) col.append(bars);
+        barsGrid.append(col);
+      }
+
+      drawer.append(barsGrid);
+    }
+
+    // Representative artifacts (clean dot-separated typographic strip, zero pill-badge clutter)
+    if (p.artifacts.length) {
+      const artWrap = el('div', 'portfolio-drawer-artifacts');
+      artWrap.append(el('span', 'portfolio-drawer-artifacts-label', '代表产物'));
+      const artList = el('ul', 'insp-tags portfolio-drawer-artifacts-list');
+      artList.setAttribute('aria-label', '代表产物：' + p.artifacts.join('、'));
+      for (const art of p.artifacts) {
+        artList.append(el('li', '', art));
+      }
+      artWrap.append(artList);
+      drawer.append(artWrap);
+    }
+
+    // Drawer action row: external https link (if public) + Locate in Constellation button
+    const actions = el('div', 'portfolio-drawer-actions');
+    const safeUrl = safeHttps(p.url);
+    if (safeUrl) {
+      const link = el('a', 'portfolio-drawer-link', '访问 ↗');
+      link.href = safeUrl;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      link.setAttribute('aria-label', `访问 ${p.name} 公开页面`);
+      link.addEventListener('click', e => {
+        e.stopPropagation();
+      });
+      actions.append(link);
+    }
+    const locateBtn = el('button', 'text-button portfolio-drawer-locate', '定位星图 ↑');
+    locateBtn.type = 'button';
+    locateBtn.dataset.projectId = p.id;
+    locateBtn.setAttribute('aria-label', `在上方星图中定位 ${p.name}`);
+    locateBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      locatePortfolioInConstellation(p.id);
+    });
+    actions.append(locateBtn);
+    drawer.append(actions);
+
+    return drawer;
+  }
+
+  function renderPortfolioList() {
+    const listEl = get('pf-list') || get('portfolio-list');
+    if (!listEl || !pf.data) return;
+    listEl.replaceChildren();
+    listEl.classList.add('portfolio-bento');
+    pf.listButtons.clear();
+    pf.cardRefs.clear();
+
+    const visible = getSortedFilteredProjects();
+    listEl.dataset.count = String(visible.length);
+    listEl.dataset.parity = visible.length % 2 === 1 ? 'odd' : 'even';
+    listEl.dataset.sort = pf.sortBy;
+
+    const titleEl = get('pf-list-title');
+    if (titleEl) {
+      const catLabel = CATEGORY_MAP.get(pf.activeCategory)?.label || '全部';
+      titleEl.textContent = pf.activeCategory === 'all'
+        ? `全部 ${visible.length} 个代表工程`
+        : `${catLabel} · ${visible.length} 个工程`;
+    }
+    const hintEl = get('pf-list-hint');
+    if (hintEl) {
+      hintEl.textContent = pf.sortBy === 'sessions'
+        ? '按会话数排序 · 点击展开明细并联动上方星图'
+        : '按输入量排序 · 点击展开明细并联动上方星图';
+    }
+    renderPortfolioSortControls();
+
+    if (!visible.length) {
+      listEl.append(el('p', 'empty-chart portfolio-empty', '该分类下暂无公开展示的工程。'));
+      return;
+    }
+
+    const sortMetric = p => (pf.sortBy === 'sessions' ? posNum(p.sessions) : posNum(p.inputs));
+    const maxMetric = Math.max(1, ...visible.map(sortMetric));
+    const portfolioTotalInputs = Math.max(1, pf.data.projects.reduce((s, x) => s + posNum(x.inputs), 0));
+    const portfolioTotalSessions = Math.max(1, pf.data.projects.reduce((s, x) => s + posNum(x.sessions), 0));
     const isListTag = listEl.tagName === 'UL' || listEl.tagName === 'OL';
-    const itemTag = isListTag ? 'li' : 'div';
+    const cardTag = isListTag ? 'li' : 'article';
 
     visible.forEach((p, idx) => {
-      const wrap = el(itemTag, 'pf-item');
-      if (!isListTag) wrap.setAttribute('role', 'listitem');
-      const btn = el('button', 'pf-row');
-      btn.type = 'button';
-      btn.dataset.projectId = p.id;
-      btn.setAttribute('aria-pressed', String(p.id === pf.selectedId));
-      btn.setAttribute('aria-label', `第 ${idx + 1} 位，${p.name}，${p.deliverableType}，${fmt(p.inputs)} 次输入`);
+      const tier = classifyBentoTier(idx, visible.length);
+      const tone = categoryToneName(p.category);
+      const isActive = p.id === pf.selectedId;
+      const isExpanded = p.id === pf.expandedId;
+      const drawerId = `pf-drawer-${idx + 1}-${safeDomToken(p.id, idx)}`;
 
-      const rank = el('span', 'pf-row-rank', String(idx + 1).padStart(2, '0'));
-      const main = el('span', 'pf-row-main');
-      const nameLine = el('span', 'pf-row-head');
-      nameLine.append(
-        el('strong', 'pf-row-name', p.name),
-        el('span', 'pf-row-type', p.deliverableType),
-        el('span', 'pf-row-dir', p.direction)
+      const card = el(cardTag, 'portfolio-card');
+      if (!isListTag) card.setAttribute('role', 'listitem');
+      if (tier === 'lead') card.classList.add('is-lead');
+      else if (tier === 'featured') card.classList.add('is-featured');
+      if (isActive) card.classList.add('is-active');
+      if (isExpanded) card.classList.add('is-expanded');
+
+      card.dataset.projectId = p.id;
+      card.dataset.category = p.category;
+      card.dataset.tier = tier;
+      card.dataset.tone = tone;
+      card.style.setProperty('--card-accent', `var(--${tone})`);
+
+      // Clickable surface wrapper (never wraps sibling drawer or traps external link clicks)
+      const surface = el('div', 'portfolio-card-surface');
+
+      // 1. Card Header: index + category dot & label + direction | hero metric + secondary metric
+      const head = el('div', 'portfolio-card-head');
+      const kicker = el('div', 'portfolio-card-kicker');
+      const catSpan = el('span', 'portfolio-card-cat');
+      const dot = el('i', 'portfolio-card-dot');
+      dot.setAttribute('aria-hidden', 'true');
+      catSpan.append(dot, el('span', 'portfolio-card-cat-label', p.deliverableType));
+      kicker.append(
+        el('span', 'portfolio-card-index', String(idx + 1).padStart(2, '0')),
+        catSpan,
+        el('span', 'portfolio-card-dir', p.direction)
       );
-      main.append(nameLine);
-      // Direct 3rd grid column of .pf-row matches style.css desktop 4-col table & <=959px wrap
-      const summaryEl = el('span', 'pf-row-summary', p.summary || `${p.direction}方向代表工程`);
 
-      const stats = el('span', 'pf-row-stats');
-      stats.append(
-        el('strong', 'pf-row-inputs', fmt(p.inputs) + ' 次'),
-        el('span', 'pf-row-sessions', fmt(p.sessions) + ' 场')
+      const metric = el('div', 'portfolio-card-metric');
+      const heroValText = pf.sortBy === 'sessions' ? `${fmt(p.sessions)} 场` : `${fmt(p.inputs)} 次`;
+      const subValText = pf.sortBy === 'sessions' ? `${fmt(p.inputs)} 次` : `${fmt(p.sessions)} 场`;
+      metric.append(
+        el('strong', 'portfolio-card-hero-val', heroValText),
+        el('span', 'portfolio-card-sub-val', subValText)
       );
-      const bar = el('span', 'pf-row-bar');
-      bar.setAttribute('aria-hidden', 'true');
-      const fill = el('i');
-      fill.style.setProperty('--bar-width', (posNum(p.inputs) / maxInputs * 100).toFixed(1) + '%');
-      bar.append(fill);
-      stats.append(bar);
+      head.append(kicker, metric);
 
-      btn.append(rank, main, summaryEl, stats);
-      btn.addEventListener('click', () => {
-        selectPortfolioProject(p.id, { firePulse: true });
+      // 2. Card Body: accessible title trigger button + summary + relative weight bar
+      const body = el('div', 'portfolio-card-body');
+      const titleH4 = el('h4', 'portfolio-card-title');
+      const trigger = el('button', 'portfolio-card-trigger', p.name);
+      trigger.type = 'button';
+      trigger.dataset.projectId = p.id;
+      trigger.setAttribute('aria-expanded', String(isExpanded));
+      trigger.setAttribute('aria-controls', drawerId);
+      trigger.setAttribute('aria-label', `第 ${idx + 1} 位，${p.name}，${p.deliverableType}，${fmt(p.inputs)} 次输入，${fmt(p.sessions)} 场会话`);
+      trigger.addEventListener('click', () => {
+        togglePortfolioDrawer(p.id);
       });
+      titleH4.append(trigger);
 
-      pf.listButtons.set(p.id, btn);
-      wrap.append(btn);
+      const desc = el('p', 'portfolio-card-desc', p.summary || `${p.direction}方向代表工程`);
 
-      // Sibling public link (never nested inside <button>)
+      const bar = el('div', 'portfolio-card-bar');
+      bar.setAttribute('aria-hidden', 'true');
+      bar.dataset.tone = tone;
+      const barFill = el('i', 'portfolio-card-bar-fill');
+      const ratio = clamp((sortMetric(p) / maxMetric) * 100, 3, 100);
+      barFill.style.setProperty('--bar-width', ratio.toFixed(1) + '%');
+      barFill.style.setProperty('--bar-color', `var(--${tone})`);
+      bar.append(barFill);
+
+      body.append(titleH4, desc, bar);
+
+      // 3. Card Footer / Meta Strip: top 1-2 tools + top 1-2 models (typographic micro-metadata) + cue + sibling <a>
+      const foot = el('div', 'portfolio-card-foot');
+      const meta = el('div', 'portfolio-card-meta');
+
+      const topTools = p.tools.slice(0, 2).map(t => t.name);
+      const topModels = p.models.slice(0, 2).map(m => shortModelLabel(m.name)).filter(Boolean);
+
+      if (topTools.length) {
+        const tSpan = el('span', 'portfolio-meta-group', topTools.join(' · '));
+        tSpan.dataset.meta = 'tools';
+        meta.append(tSpan);
+      }
+      if (topModels.length) {
+        const mSpan = el('span', 'portfolio-meta-group', topModels.join(' · '));
+        mSpan.dataset.meta = 'models';
+        meta.append(mSpan);
+      }
+      if (!topTools.length && !topModels.length) {
+        const fText = p.artifacts.length ? p.artifacts.slice(0, 2).join(' · ') : `${p.direction}方向`;
+        const fSpan = el('span', 'portfolio-meta-group', fText);
+        fSpan.dataset.meta = 'fallback';
+        meta.append(fSpan);
+      }
+
+      const footEnd = el('div', 'portfolio-card-foot-end');
+      const cue = el('span', 'portfolio-card-cue', isExpanded ? '收起 ▴' : '明细 ▾');
+      cue.setAttribute('aria-hidden', 'true');
+      footEnd.append(cue);
+
       const safeUrl = safeHttps(p.url);
       if (safeUrl) {
-        const link = el('a', 'pf-row-link', '访问 ↗');
+        const link = el('a', 'portfolio-card-link', '访问 ↗');
         link.href = safeUrl;
         link.target = '_blank';
         link.rel = 'noreferrer';
         link.setAttribute('aria-label', `访问 ${p.name} 公开页面`);
-        wrap.append(link);
+        link.addEventListener('click', e => {
+          e.stopPropagation();
+        });
+        footEnd.append(link);
       }
 
-      listEl.append(wrap);
+      foot.append(meta, footEnd);
+      surface.append(head, body, foot);
+
+      // Clicking card surface outside sibling <a>/<button> toggles drawer without hijacking text selection
+      surface.addEventListener('click', e => {
+        if (e.target && typeof e.target.closest === 'function' && e.target.closest('a, button')) return;
+        const sel = hasDom() && typeof window.getSelection === 'function' ? window.getSelection()?.toString() : '';
+        if (sel) return;
+        togglePortfolioDrawer(p.id);
+      });
+
+      card.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && pf.expandedId === p.id) {
+          e.preventDefault();
+          pf.expandedId = null;
+          syncPortfolioCardStates();
+          if (typeof trigger.focus === 'function') trigger.focus();
+        }
+      });
+
+      // 4. In-place expandable drawer (sibling right below surface)
+      const drawer = buildPortfolioDrawer(p, {
+        drawerId,
+        portfolioTotalInputs,
+        portfolioTotalSessions
+      });
+
+      card.append(surface, drawer);
+      pf.listButtons.set(p.id, trigger);
+      pf.cardRefs.set(p.id, { card, trigger, drawer, cue });
+      listEl.append(card);
     });
   }
 
@@ -2904,8 +3296,11 @@
     pf.nodeEls = [];
     pf.nodeMap.clear();
     pf.listButtons.clear();
+    pf.cardRefs.clear();
+    pf.expandedId = null;
     pf.layout = null;
-    for (const id of ['pf-filters', 'pf-inspector', 'pf-list']) {
+    get('pf-sort')?.remove?.();
+    for (const id of ['pf-filters', 'pf-inspector', 'pf-list', 'portfolio-list']) {
       get(id)?.replaceChildren();
     }
   }
@@ -2928,7 +3323,7 @@
     const workbenchEl = get('pf-workbench');
     const directionsEl = get('pf-directions');
     const listWrapEl = get('pf-list-wrap');
-    const listEl = get('pf-list');
+    const listEl = get('pf-list') || get('portfolio-list');
 
     if (redacted) {
       clearPortfolioProjectDom();
@@ -2956,9 +3351,12 @@
     if (listWrapEl) listWrapEl.hidden = false;
     if (listEl) listEl.hidden = false;
 
-    const visible = getFilteredProjects();
+    const visible = getSortedFilteredProjects();
     if (!visible.some(p => p.id === pf.selectedId)) {
       pf.selectedId = visible[0]?.id || null;
+    }
+    if (!visible.some(p => p.id === pf.expandedId)) {
+      pf.expandedId = null;
     }
 
     renderPortfolioFilters();
@@ -2974,6 +3372,8 @@
     globalPrefs = Object.assign({}, globalPrefs, pf.prefs);
     pf.data = extractPortfolio(report);
     pf.activeCategory = 'all';
+    pf.sortBy = 'inputs';
+    pf.expandedId = null;
     pf.hoveredId = null;
     pf.focusedNodeIdx = 0;
     pf.pulseField.clear();
@@ -3005,7 +3405,7 @@
     const studio = get('portfolio-studio');
     if (studio) studio.hidden = false;
 
-    const stageEl = get('pf-stage');
+    const stageEl = get('pf-stage') || get('portfolio-stage');
     if (stageEl) {
       if (pf.stageEl !== stageEl || !pf.stageBinding) {
         if (pf.stageBinding) pf.stageBinding.destroy();
@@ -3170,7 +3570,10 @@
     pf.nodeEls = [];
     pf.nodeMap.clear();
     pf.listButtons.clear();
+    pf.cardRefs.clear();
     pf.selectedId = null;
+    pf.expandedId = null;
+    pf.sortBy = 'inputs';
     pf.hoveredId = null;
 
     invalidatePalette();
@@ -3180,9 +3583,11 @@
     mountWordXRay,
     mountPortfolio,
     selectWord,
+    selectPortfolioProject,
     applyPrefs,
     refreshTheme,
     destroy,
-    safeHttps
+    safeHttps,
+    classifyBentoTier
   });
 })();

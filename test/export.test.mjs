@@ -31,6 +31,10 @@ test('the hosted site is reproducible and has no local generator or video assets
     assert.match(code,/id="cache-band"/);
     assert.match(code,/id="cache-hit-val"/);
     assert.match(code,/id="cache-savings"/);
+    assert.match(code,/id="cache-matrix"/);
+    assert.match(code,/id="cache-waterfall"/);
+    assert.match(code,/id="cost-compare-toggle"/);
+    assert.match(code,/id="model-controls"/);
     assert.doesNotMatch(code,/<input|<select|<video|<form|data-action=|\.mp4\b|(?:app|parser|film|encode|usage)\.js/i);
   }
   const jsFiles = files.filter(d=>d.name.endsWith('.js')).map(d=>d.name);
@@ -53,6 +57,14 @@ test('reader site builder supports custom host and subpath deployments', t => {
   const landing = readFileSync(join(dir,'index.html'),'utf8');
   const share = readFileSync(join(dir,'share/harzva/index.html'),'utf8');
   assert.match(landing,/<link rel="canonical" href="https:\/\/watchpaw\.store\/context-wrapped\/">/);
+  assert.match(landing,/id="cache-matrix"/);
+  assert.match(landing,/id="cache-waterfall"/);
+  assert.match(landing,/id="cost-compare-toggle"/);
+  assert.match(landing,/id="model-controls"/);
+  assert.match(share,/id="cache-matrix"/);
+  assert.match(share,/id="cache-waterfall"/);
+  assert.match(share,/id="cost-compare-toggle"/);
+  assert.match(share,/id="model-controls"/);
   assert.match(landing,/<meta property="og:url" content="https:\/\/watchpaw\.store\/context-wrapped\/">/);
   assert.match(landing,/<meta property="og:image" content="https:\/\/watchpaw\.store\/context-wrapped\/share\/harzva\/preview\.jpg">/);
   assert.match(share,/<link rel="canonical" href="https:\/\/watchpaw\.store\/context-wrapped\/share\/harzva\/">/);
@@ -347,6 +359,22 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   function makeNode(tag = 'div') {
     const attrs = new Map();
     const classes = new Set();
+    const listeners = new Map();
+    const matchSelector = (n, sel) => {
+      if (!n || !n.tagName) return false;
+      if (sel === '[data-cost-mode]') return n.dataset && 'costMode' in n.dataset;
+      if (sel === '[data-mix-kind]') return n.dataset && 'mixKind' in n.dataset;
+      if (sel === '.model-board-head > span') return false;
+      if (sel.startsWith('.')) return n.classList.contains(sel.slice(1));
+      return false;
+    };
+    const walk = (root, sel, out = []) => {
+      for (const ch of root.children || []) {
+        if (matchSelector(ch, sel)) out.push(ch);
+        walk(ch, sel, out);
+      }
+      return out;
+    };
     const node = {
       tagName: String(tag).toUpperCase(),
       id: '',
@@ -384,11 +412,33 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
         this.children = [];
         this.append(...items);
       },
-      setAttribute(k, v) { attrs.set(k, String(v)); },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === 'class') this.className = v;
+        if (k.startsWith('data-')) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          this.dataset[camel] = String(v);
+        }
+      },
       getAttribute(k) { return attrs.get(k); },
+      hasAttribute(k) { return attrs.has(k); },
       removeAttribute(k) { attrs.delete(k); },
-      addEventListener() {},
-      querySelectorAll() { return []; },
+      toggleAttribute(k, force) {
+        const on = force === undefined ? !attrs.has(k) : Boolean(force);
+        if (on) attrs.set(k, '');
+        else attrs.delete(k);
+        return on;
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(type) || [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatch(type, event = {}) {
+        for (const fn of listeners.get(type) || []) fn(event);
+      },
+      click() { this.dispatch('click', { target: this, preventDefault() {} }); },
+      querySelectorAll(sel) { return walk(this, sel, []); },
       focus() {}
     };
     return node;
@@ -398,9 +448,12 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
     'model-story', 'model-label', 'model-hero', 'model-copy', 'model-basis',
     'model-valuation', 'model-val-eyebrow', 'model-val-usd', 'model-val-cny', 'model-val-note',
     'token-mix', 'cache-band', 'cache-hit-eyebrow', 'cache-hit-val', 'cache-tier', 'cache-tier-label',
-    'cache-formula', 'cache-savings', 'cache-sav-eyebrow', 'cache-sav-val', 'cache-sav-sub',
+    'cache-formula', 'cache-matrix-wrap', 'cache-matrix-stat', 'cache-matrix',
+    'cache-savings', 'cache-sav-eyebrow', 'cache-sav-val', 'cache-sav-sub',
+    'cost-compare-toggle', 'cache-waterfall',
     'token-mix-total', 'token-mix-bar', 'token-mix-legend',
-    'model-board-wrap', 'model-board', 'all-models', 'model-method', 'model-method-body',
+    'model-board-wrap', 'model-controls', 'model-sort-group', 'model-family-group', 'model-filter-status',
+    'model-col-cost-head', 'model-board', 'all-models', 'model-method', 'model-method-body',
     'volume-strip', 'vol-sessions', 'vol-sessions-val', 'vol-sessions-sub',
     'vol-chars', 'vol-chars-val', 'vol-chars-sub', 'vol-tokens', 'vol-tokens-val', 'vol-tokens-sub',
     'vol-cost', 'vol-cost-val', 'vol-cost-sub',
@@ -410,10 +463,19 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
     'month-title', 'month-narrative', 'rhythm-title', 'collab-title'
   ];
   const byId = new Map(ids.map(id => { const n = makeNode(); n.id = id; return [id, n]; }));
+  const btnActual = makeNode('button');
+  btnActual.dataset.costMode = 'actual';
+  btnActual.setAttribute('aria-pressed', 'true');
+  const btnNoCache = makeNode('button');
+  btnNoCache.dataset.costMode = 'nocache';
+  btnNoCache.setAttribute('aria-pressed', 'false');
+  byId.get('cost-compare-toggle').append(btnActual, btnNoCache);
+  byId.get('cache-waterfall').setAttribute('hidden', '');
+
   const document = {
     body: makeNode('body'),
     getElementById: id => byId.get(id) || null,
-    querySelectorAll: () => [],
+    querySelectorAll: sel => sel === '[data-cost-mode]' ? [btnActual, btnNoCache] : [],
     createElement: tag => makeNode(tag),
     createElementNS: (_, tag) => makeNode(tag),
     createTextNode: text => ({ textContent: String(text ?? '') })
@@ -444,6 +506,85 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   assert.equal(byId.get('cache-savings').hidden, false);
   assert.match(byId.get('cache-sav-val').textContent, /^\$[\d,]+$/);
 
+  // Wave 5: 100-cell Cache Matrix, Cost Compression Waterfall, What-If toggle, Sort/Filter & Anatomy Drawer
+  const matrixCells = byId.get('cache-matrix').children;
+  assert.equal(matrixCells.length, 100);
+  assert.equal(matrixCells.filter(c => c.classList.contains('is-cache-read')).length, 98);
+  assert.equal(matrixCells.filter(c => c.classList.contains('is-input')).length, 2);
+  assert.equal(byId.get('cache-waterfall').hidden, false);
+  assert.equal(byId.get('cache-waterfall').hasAttribute('hidden'), false);
+  assert.equal(byId.get('cache-waterfall').getAttribute('viewBox'), '0 0 420 74');
+  assert.match(byId.get('cache-waterfall').textContent, /\$188,754/);
+  assert.match(byId.get('cache-waterfall').textContent, /\$21,574/);
+  assert.match(byId.get('cache-waterfall').textContent, /-\$167,180/);
+  assert.equal(byId.get('cost-compare-toggle').hidden, false);
+  assert.equal(byId.get('model-val-usd').textContent, '$21,574');
+
+  // Legend hover/click sets and cleanly unpins data-mix-focus on #token-mix
+  const firstLegend = byId.get('token-mix-legend').children[0];
+  assert.ok(firstLegend && firstLegend.dataset.mixKind === 'cache-read');
+  firstLegend.dispatch('mouseenter');
+  assert.equal(byId.get('token-mix').dataset.mixFocus, 'cache-read');
+  firstLegend.dispatch('mouseleave');
+  assert.equal(byId.get('token-mix').dataset.mixFocus, undefined);
+  firstLegend.click();
+  assert.equal(firstLegend.getAttribute('aria-pressed'), 'true');
+  assert.equal(byId.get('token-mix').dataset.mixFocus, 'cache-read');
+  firstLegend.click();
+  assert.equal(firstLegend.getAttribute('aria-pressed'), 'false');
+  assert.equal(byId.get('token-mix').dataset.mixFocus, undefined);
+
+  // What-If toggle: actual ($21,574) <-> nocache ($188,754, 8.7x)
+  btnNoCache.click();
+  assert.equal(btnNoCache.getAttribute('aria-pressed'), 'true');
+  assert.equal(btnActual.getAttribute('aria-pressed'), 'false');
+  assert.equal(byId.get('model-val-usd').textContent, '$188,754');
+  assert.match(byId.get('model-val-note').textContent, /成本放大 8\.7×/);
+  assert.match(byId.get('model-board').children[0].children[0].textContent, /\$41,303/);
+  btnActual.click();
+  assert.equal(byId.get('model-val-usd').textContent, '$21,574');
+  assert.match(byId.get('model-board').children[0].children[0].textContent, /\$3,466/);
+
+  // Interactive sort controls
+  const sortBtns = byId.get('model-sort-group').children;
+  assert.deepEqual(sortBtns.map(b => b.dataset.modelSort), ['tokens', 'cost', 'saved', 'sessions']);
+  sortBtns.find(b => b.dataset.modelSort === 'cost').click();
+  assert.equal(byId.get('model-board').children[0].dataset.model, 'gpt-6-astra');
+  sortBtns.find(b => b.dataset.modelSort === 'saved').click();
+  assert.equal(byId.get('model-board').children[0].dataset.model, 'gpt-6-astra');
+  sortBtns.find(b => b.dataset.modelSort === 'sessions').click();
+  assert.equal(byId.get('model-board').children[0].dataset.model, 'hy4-flash-free');
+  sortBtns.find(b => b.dataset.modelSort === 'tokens').click();
+  assert.equal(byId.get('model-board').children[0].dataset.model, 'gpt-6.2-sol');
+
+  // Interactive family filter controls
+  const famBtns = byId.get('model-family-group').children;
+  famBtns.find(b => b.dataset.modelFamily === 'GPT').click();
+  assert.equal(byId.get('model-board').children.length, 12);
+  assert.equal(byId.get('model-filter-status').textContent, '当前显示 12 / 33 款模型');
+  famBtns.find(b => b.dataset.modelFamily === 'DeepSeek').click();
+  assert.equal(byId.get('model-board').children.length, 3);
+  assert.equal(byId.get('model-filter-status').textContent, '当前显示 3 / 33 款模型');
+  famBtns.find(b => b.dataset.modelFamily === '__free__').click();
+  assert.equal(byId.get('model-board').children.length, 3);
+  famBtns.find(b => b.dataset.modelFamily === 'all').click();
+  assert.equal(byId.get('model-board').children.length, 8);
+
+  // Inline Model Anatomy Drawer expand / single-open / collapse / Esc
+  const rowWrap0 = byId.get('model-board').children[0];
+  const rowWrap1 = byId.get('model-board').children[1];
+  assert.equal(rowWrap0.children[1].hidden, true);
+  rowWrap0.children[0].click();
+  assert.equal(rowWrap0.children[0].getAttribute('aria-expanded'), 'true');
+  assert.equal(rowWrap0.children[1].hidden, false);
+  assert.match(rowWrap0.children[1].textContent, /单价阶梯标尺/);
+  assert.match(rowWrap0.children[1].textContent, /无缓存全价/);
+  rowWrap1.children[0].click();
+  assert.equal(rowWrap0.children[1].hidden, true);
+  assert.equal(rowWrap1.children[1].hidden, false);
+  byId.get('model-board').dispatch('keydown', { key: 'Escape' });
+  assert.equal(rowWrap1.children[1].hidden, true);
+
   // 2. Exact split local report with high & low hit-rate models + free model
   const exactReport = {
     ...globalThis.WrappedExample,
@@ -473,16 +614,30 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   assert.match(boardText, /缓存命中 98\.0%/);
   assert.match(boardText, /缓存命中 60\.0%/);
   assert.match(boardText, /缓存省 \$/);
+  // Exact split report exposes 'cache' sort and splits cache-write cells in 100-cell matrix
+  const exactSorts = byId.get('model-sort-group').children;
+  assert.ok(exactSorts.some(b => b.dataset.modelSort === 'cache'));
+  exactSorts.find(b => b.dataset.modelSort === 'cache').click();
+  assert.equal(byId.get('model-board').children[0].dataset.model, 'gpt-5.4');
+  const exactCells = byId.get('cache-matrix').children;
+  assert.equal(exactCells.length, 100);
+  assert.ok(exactCells.some(c => c.classList.contains('is-cache-write')));
 
-  // 3. pricingHidden (e.g. #share-pricing unchecked) hides dollar savings cleanly while keeping cache hit rate visible
+  // 3. pricingHidden (e.g. #share-pricing unchecked) hides dollar savings, waterfall, what-if & cost sorts cleanly while keeping cache hit rate + matrix visible
   Story.draw({ ...exactReport, pricingHidden: true });
   assert.equal(byId.get('cache-band').hidden, false);
   assert.equal(byId.get('cache-hit-val').textContent, '86.3%');
+  assert.equal(byId.get('cache-matrix').children.length, 100);
   assert.equal(byId.get('cache-savings').hidden, true);
+  assert.equal(byId.get('cache-waterfall').hidden, true);
+  assert.equal(byId.get('cache-waterfall').hasAttribute('hidden'), true);
+  assert.equal(byId.get('cache-waterfall').children.length, 0);
+  assert.equal(byId.get('cost-compare-toggle').hidden, true);
+  assert.deepEqual(byId.get('model-sort-group').children.map(b => b.dataset.modelSort), ['tokens', 'sessions', 'cache']);
   assert.equal(byId.get('cache-band').classList.contains('is-savings-hidden'), true);
   assert.doesNotMatch(byId.get('cache-sav-val').textContent, /\$/);
   assert.match(byId.get('model-board').textContent, /缓存命中 98\.0%/);
-  assert.doesNotMatch(byId.get('model-board').textContent, /缓存省 \$/);
+  assert.doesNotMatch(byId.get('model-board').textContent, /\$/);
 
   // 4. Unsplit report with no empiricalMix hides cache band gracefully (zero fake numbers)
   const unsplitReport = {
@@ -504,4 +659,7 @@ test('WrappedStory renders Prompt Cache Hit Rate, per-model hit rates, savings, 
   Story.draw(unsplitReport);
   assert.equal(byId.get('token-mix').hidden, true);
   assert.equal(byId.get('cache-band').hidden, true);
+  assert.equal(byId.get('cache-waterfall').hidden, true);
+  assert.equal(byId.get('cost-compare-toggle').hidden, true);
+  assert.equal(byId.get('model-controls').hidden, true);
 });
