@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync,readdirSync} from 'node:fs';
-import {reader} from '../bin/reader.mjs';
+import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {buildSite,reader} from '../bin/reader.mjs';
 import '../local/mp4.js';
 
 test('the hosted site is reproducible and has no local generator or video assets', () => {
@@ -22,6 +24,25 @@ test('the hosted site is reproducible and has no local generator or video assets
     assert.doesNotMatch(readFileSync(new URL(name,root),'utf8'),
       /\bfetch\s*\(|XMLHttpRequest|\.sendBeacon\b|new WebSocket|document\.cookie|localStorage\.|sessionStorage\./);
   }
+});
+
+test('reader site builder supports custom host and subpath deployments', t => {
+  const dir = mkdtempSync(join(tmpdir(),'wrapped-site-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const base = 'https://watchpaw.store/context-wrapped';
+  buildSite({ baseUrl: base, outDir: dir });
+  const files = readdirSync(dir,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
+  assert.equal(files.length, 14);
+  const landing = readFileSync(join(dir,'index.html'),'utf8');
+  const share = readFileSync(join(dir,'share/harzva/index.html'),'utf8');
+  assert.match(landing,/<link rel="canonical" href="https:\/\/watchpaw\.store\/context-wrapped\/">/);
+  assert.match(landing,/<meta property="og:url" content="https:\/\/watchpaw\.store\/context-wrapped\/">/);
+  assert.match(landing,/<meta property="og:image" content="https:\/\/watchpaw\.store\/context-wrapped\/share\/harzva\/preview\.jpg">/);
+  assert.match(share,/<link rel="canonical" href="https:\/\/watchpaw\.store\/context-wrapped\/share\/harzva\/">/);
+  assert.match(share,/<meta property="og:image" content="https:\/\/watchpaw\.store\/context-wrapped\/share\/harzva\/preview\.jpg">/);
+  assert.doesNotMatch(landing,/harzva\.online/);
+  assert.doesNotMatch(share,/harzva\.online/);
+  assert.throws(() => buildSite({ baseUrl: 'javascript:alert(1)', outDir: dir }), /Invalid --base-url/);
 });
 
 test('MP4 rejects missing or reordered video and missing audio', () => {

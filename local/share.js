@@ -8,17 +8,19 @@ const escape = value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 const cta = '<button class="button-primary" type="button" data-copy="agent">复制给我的智能体 <span aria-hidden="true">↗</span></button>';
 const instruction = '请按 '+repo+' 的 SKILL.md 在本机生成我的 AI 协作年报。先确认年份和允许读取的目录。原始记录只交给本机统计程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON 和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。';
 
-function reader(assets, report, landing, nonce) {
+function reader(assets, report, landing, nonce, baseUrl = home) {
   const {icon,brand,music,art,sections} = assets;
   const hosted = !report;
-  const root = hosted ? (landing ? './' : '../../') : home;
+  const clean = typeof baseUrl === 'string' && /^https?:\/\/[^?#\s]+$/i.test(baseUrl.trim()) ? baseUrl.trim() : home;
+  const origin = clean.replace(/\/+$/, '') + '/';
+  const root = hosted ? (landing ? './' : '../../') : origin;
   const prefix = hosted ? root : '';
   const owner = hosted || report?.archive ? 'Harzva' : escape(report.byline || '我');
   const year = hosted ? 2026 : report.year;
   const title = landing ? '你和 AI 的一年 · Context Wrapped' : owner+' 和 AI 的 '+year+' · Context Wrapped';
   const desc = landing ? '交给自己的智能体，在本机生成 AI 协作年报和配乐短片。先读读 Harzva 的真实年报。' :
     hosted ? '「逮住一个细节，继续优化。」光是这句话，我就说了 54 次。' : '一份关于我和 AI 的年度记录。';
-  const canonical = home+(landing ? '' : 'share/harzva/');
+  const canonical = origin+(landing ? '' : 'share/harzva/');
   const heading = (hosted || report?.archive) && !landing ? '逮住一个细节，<br><span>继续优化。</span>' : landing ?
     '你和 AI<br><span>的一年。</span>' : '我和 AI 的<br><span>'+year+' 年。</span>';
   const deck = landing ? '让自己的智能体在本机分析对话，生成一份年报和一支配乐短片。这里可以先读 Harzva 的真实年报。' : (hosted || report?.archive) ?
@@ -42,7 +44,7 @@ function reader(assets, report, landing, nonce) {
   <meta name="description" content="${desc}">
   <meta property="og:title" content="${title}">
   <meta property="og:description" content="${desc}">
-  ${hosted ? '<link rel="canonical" href="'+canonical+'">\n  <meta property="og:url" content="'+canonical+'">\n  <meta property="og:image" content="'+home+'share/harzva/preview.jpg">\n  <meta name="twitter:card" content="summary_large_image">' : ''}
+  ${hosted ? '<link rel="canonical" href="'+canonical+'">\n  <meta property="og:url" content="'+canonical+'">\n  <meta property="og:image" content="'+origin+'share/harzva/preview.jpg">\n  <meta name="twitter:card" content="summary_large_image">' : ''}
   ${icon}
   ${pageCSS}
 </head>

@@ -195,18 +195,40 @@
       audio = track = pending = null;
       playing = false;
     }
-    function play() {
-      if (!playing) pending = start(++generation);
+    function play(options = {}) {
+      if (!playing || (!options.auto && audio?.state !== 'running')) pending = start(++generation, options);
       return pending;
     }
-    async function start(id) {
+    async function start(id, options = {}) {
       clearTimeout(cleanup);
-      const ctx = audio ||= new (globalThis.AudioContext || globalThis.webkitAudioContext)();
+      const { auto = false, onReady } = options;
+      const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctor) {
+        if (auto) return false;
+        throw new Error('unsupported');
+      }
+      const ctx = audio ||= new Ctor();
       playing = true;
-      // Unlock synchronously from the click. Resume preserves the previous beat.
+      // Unlock synchronously from the click or gesture. Resume preserves the previous beat.
       try {
-        await ctx.resume();
-        if (!playing || id !== generation) return;
+        if (ctx.state !== 'running') {
+          const resumed = ctx.resume();
+          if (auto) {
+            await Promise.race([
+              resumed.catch(() => {}),
+              new Promise(resolve => setTimeout(resolve, 160))
+            ]);
+            if (!playing || id !== generation) return false;
+            if (ctx.state !== 'running') {
+              release();
+              return false;
+            }
+          } else {
+            await resumed;
+          }
+        }
+        if (!playing || id !== generation) return false;
+        onReady?.();
         if (!track) {
           // Keep the page responsive while building the first loop on slower devices.
           const score = compose(ctx);
@@ -226,15 +248,17 @@
           track.level.gain.cancelScheduledValues(ctx.currentTime);
           track.level.gain.setTargetAtTime(1, ctx.currentTime, .025);
         }
+        return playing && id === generation && ctx.state === 'running';
       } catch (error) {
-        if (id !== generation) return;
+        if (id !== generation) return false;
         release();
+        if (auto) return false;
         throw error;
       }
     }
     function stop() {
       playing = false;
-      if (!track || audio.state !== 'running') return release();
+      if (!track || audio?.state !== 'running') return release();
       const { gain } = track.level;
       const now = audio.currentTime;
       gain.cancelScheduledValues(now);

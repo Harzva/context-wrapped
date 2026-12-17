@@ -213,7 +213,7 @@
   }
   window.CW = Object.freeze({
     files: () => pick(false), folder: () => pick(true), cancel, reset, year: select, copy,
-    movieBlob: (sound,author=false) => window.WrappedEncoder.exportFilm(current,author,sound,new AbortController().signal,()=>{}),
+    movieBlob: (sound,author=false) => { window.RingPlayer?.silence(); return window.WrappedEncoder.exportFilm(current,author,sound,new AbortController().signal,()=>{}); },
     video: () => window.exportYear(current, !reports.length),
     html: () => window.saveYear(current, 'html'),
     stats: () => window.saveYear(current, 'json'),

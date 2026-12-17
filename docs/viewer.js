@@ -149,9 +149,17 @@
   document.body.append(dialog);
   const stage=get('chapter-picture'), music=get('music-toggle'), menu=get('chapter-list');
   const play=get('chapter-play'), audio=get('chapter-music');
-  let draw,timeline,at=0,playing=false,last,request,selected=-1,hadMusic=false;
+  let draw,timeline,at=0,playing=false,last,request,selected=-1;
   // Only a hosted, already public report can have a public chapter link.
   if (document.querySelector('[data-copy="link"]')) {
+    const shareRoot=()=>{
+      if (location.protocol==='http:' || location.protocol==='https:') {
+        const u=new URL(document.body.classList.contains('landing')?'./share/harzva/':'./',location.href);
+        u.search=''; u.hash='';
+        return u.href;
+      }
+      return 'https://harzva.online/context-wrapped/share/harzva/';
+    };
     const link=document.createElement('button');
     link.type='button';
     link.id='chapter-link';
@@ -159,7 +167,7 @@
     link.setAttribute('aria-label','复制当前这幕的分享链接');
     get('chapter-close').before(link);
     link.onclick=async()=>{
-      const target='https://harzva.online/context-wrapped/share/harzva/?theme='+activeTheme.id+'&scene='+timeline.scenes[selected];
+      const target=shareRoot()+'?theme='+activeTheme.id+'&scene='+timeline.scenes[selected];
       try {
         await navigator.clipboard.writeText(target);
         link.textContent='已复制';
@@ -235,7 +243,6 @@
     }
     showMenu(false);
     syncAudio();
-    hadMusic=audio.getAttribute('aria-pressed')==='true';
     dialog.showModal();
     RingPlayer.refresh();
     run(!still);
@@ -262,7 +269,6 @@
     stage.getContext('2d').clearRect(0,0,stage.width,stage.height);
     get('chapter-title').textContent='';
     menu.replaceChildren();
-    if (!hadMusic) RingPlayer.silence();
     RingPlayer.refresh();
   });
   document.addEventListener('visibilitychange',()=>{ if (document.hidden && dialog.open) run(false); });
