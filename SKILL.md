@@ -11,7 +11,7 @@ description: 在本机零依赖自动发现并统计 15+ 种本地 AI 智能体�
 
 1. **快捷方式（推荐）**：直接通过 `npx` 运行，无需 `git clone`，零外部 npm 依赖，兼容常规 npm 镜像源：
    ```sh
-   npx --yes @harzva/context-wrapped --list-sources
+   npx --yes @zehuahao/context-wrapped --list-sources
    ```
 2. **源码回退（完全离线可用）**：若无法访问 npm 或已有源码仓库，克隆后直接用 Node 运行（同样零依赖，无需 `npm install`）：
    ```sh
@@ -19,7 +19,7 @@ description: 在本机零依赖自动发现并统计 15+ 种本地 AI 智能体�
    cd context-wrapped
    node bin/wrapped.mjs --list-sources
    ```
-   下文命令均以 `npx --yes @harzva/context-wrapped` 示范；采用源码方式时，直接替换为 `node bin/wrapped.mjs` 即可。
+   下文命令均以 `npx --yes @zehuahao/context-wrapped` 示范；采用源码方式时，直接替换为 `node bin/wrapped.mjs` 即可。
 
 ## 隐私模型与范围守则
 
@@ -32,9 +32,9 @@ description: 在本机零依赖自动发现并统计 15+ 种本地 AI 智能体�
 在扫描正文前，先运行 `--list-sources` 探测本机已安装的 15+ 种 AI 智能体（只检查目录与状态，不读取聊天正文）：
 
 ```sh
-npx --yes @harzva/context-wrapped --list-sources
+npx --yes @zehuahao/context-wrapped --list-sources
 # 若需机器可读结果（输出 { sources, summary: { total, available, missing } }）
-npx --yes @harzva/context-wrapped --list-sources --json
+npx --yes @zehuahao/context-wrapped --list-sources --json
 ```
 
 自动发现覆盖：Codex（默认目录、托管多账号及归档）、Claude Code、Kimi Code、Gemini CLI、WorkBuddy、CodeBuddy、Antigravity IDE 与 CLI、OpenCode、ZCode、Bot Studio / OpenBot、Pi、Hermes、Grok。
@@ -55,14 +55,14 @@ npx --yes @harzva/context-wrapped --list-sources --json
 YEAR=2026
 OUT="./reports/$YEAR"
 mkdir -p "$OUT"
-npx --yes @harzva/context-wrapped --scan-local --year "$YEAR" \
+npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
   --stats "$OUT/summary.json"
 ```
 
 如需合并 ChatGPT 导出或筛选来源，可追加位置参数或 `--sources`：
 
 ```sh
-npx --yes @harzva/context-wrapped --scan-local --sources codex,claude,kimi \
+npx --yes @zehuahao/context-wrapped --scan-local --sources codex,claude,kimi \
   --year "$YEAR" --stats "$OUT/summary.json" "./chatgpt-export/conversations.json"
 ```
 
@@ -91,7 +91,7 @@ npx --yes @harzva/context-wrapped --scan-local --sources codex,claude,kimi \
 ## 第 3 步：在本机交付年报、分享页与竖屏 MP4
 
 ```sh
-npx --yes @harzva/context-wrapped --scan-local --year "$YEAR" \
+npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
   --theme aurora --notes "$OUT/notes.json" \
   --out "$OUT/year.html" --share "$OUT/read-only.html" \
   --video "$OUT/year.mp4"
@@ -107,7 +107,7 @@ npx --yes @harzva/context-wrapped --scan-local --year "$YEAR" \
 - **系统盘空间紧张时设置 `TMPDIR`**：导出 `--video` 会在临时目录创建一次性浏览器配置和视频缓冲。若本机系统盘剩余空间较小，务必将 `TMPDIR` 指向空间充足的目录或外置磁盘：
   ```sh
   mkdir -p "$OUT/tmp"
-  TMPDIR="$OUT/tmp" npx --yes @harzva/context-wrapped --scan-local --year "$YEAR" \
+  TMPDIR="$OUT/tmp" npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
     --theme aurora --notes "$OUT/notes.json" \
     --out "$OUT/year.html" --share "$OUT/read-only.html" --video "$OUT/year.mp4"
   ```

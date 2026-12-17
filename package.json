@@ -1,5 +1,5 @@
 {
-  "name": "@harzva/context-wrapped",
+  "name": "@zehuahao/context-wrapped",
   "version": "2.2.0",
   "description": "Local-first year in review for your AI conversations across 15+ coding agents and chat tools",
   "type": "module",

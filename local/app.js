@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const instruction = '请按 https://github.com/Harzva/context-wrapped 的 SKILL.md，用零依赖命令 npx @harzva/context-wrapped 在本机生成我的 AI 协作年报：先跑 --list-sources 确认本机 15+ 智能体会话目录与年份，再用 --scan-local 离线统计，生成带个性化解读的 HTML 年报、只读分享页与配乐 MP4。不上传日志、年报或视频。';
+  const instruction = '请按 https://github.com/Harzva/context-wrapped 的 SKILL.md，用零依赖命令 npx @zehuahao/context-wrapped 在本机生成我的 AI 协作年报：先跑 --list-sources 确认本机 15+ 智能体会话目录与年份，再用 --scan-local 离线统计，生成带个性化解读的 HTML 年报、只读分享页与配乐 MP4。不上传日志、年报或视频。';
   const command = document.getElementById?.('ai-command');
   if (command) command.textContent = instruction;
   const demo = WrappedStats.demo();

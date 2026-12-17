@@ -6,7 +6,7 @@ const home = 'https://harzva.online/context-wrapped/';
 const repo = 'https://github.com/Harzva/context-wrapped';
 const escape = value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cta = '<button class="button-primary" type="button" data-copy="agent">复制给我的智能体 <span aria-hidden="true">↗</span></button>';
-const instruction = '请按 '+repo+' 的 SKILL.md 在本机生成我的 AI 协作年报。优先用零依赖命令 npx @harzva/context-wrapped：先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。';
+const instruction = '请按 '+repo+' 的 SKILL.md 在本机生成我的 AI 协作年报。优先用零依赖命令 npx @zehuahao/context-wrapped：先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。';
 
 function reader(assets, report, landing, nonce, baseUrl = home) {
   const {icon,brand,music,art,sections} = assets;

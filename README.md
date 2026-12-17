@@ -18,7 +18,7 @@
 
 | 你想做的事 | 入口 | 数据去向 |
 | --- | --- | --- |
-| 自动扫描 15+ 种本机智能体生成年报与视频 | `npx @harzva/context-wrapped`（零依赖）或源码 CLI | 纯本机运行，原始记录不离开设备 |
+| 自动扫描 15+ 种本机智能体生成年报与视频 | `npx @zehuahao/context-wrapped`（零依赖）或源码 CLI | 纯本机运行，原始记录不离开设备 |
 | 拖拽文件离线生成 | 下载独立 [context-wrapped.html](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html) | 浏览器本机解析，可完全断网 |
 | 让智能体给出个人解读 | 将 [SKILL.md](SKILL.md) 交给你自己的智能体 | 由你选择模型，只向它提供汇总 JSON |
 | 看公开成品 | [harzva.online](https://harzva.online/context-wrapped/) / [watchpaw.store](https://watchpaw.store/context-wrapped/) | 仅静态只读报告，无上传接口、无数据库、无视频托管 |
@@ -31,11 +31,11 @@
 
 ```sh
 # 第 0 步：先探测本机已安装的 15+ 智能体会话来源（不读取聊天正文）
-npx --yes @harzva/context-wrapped --list-sources
+npx --yes @zehuahao/context-wrapped --list-sources
 
 # 第 1 步：自动扫描全部已发现来源，生成汇总 JSON、互动年报、只读分享页与竖屏 MP4
 mkdir -p reports
-npx --yes @harzva/context-wrapped --scan-local --year 2026 --theme aurora \
+npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --theme aurora \
   --stats reports/summary.json --out reports/year.html \
   --share reports/read-only.html --video reports/year.mp4
 ```
@@ -43,7 +43,7 @@ npx --yes @harzva/context-wrapped --scan-local --year 2026 --theme aurora \
 也可以按需追加手动导出的路径（如 ChatGPT `conversations.json`），或用 `--sources` 只统计指定智能体：
 
 ```sh
-npx --yes @harzva/context-wrapped --scan-local --sources codex,claude,kimi \
+npx --yes @zehuahao/context-wrapped --scan-local --sources codex,claude,kimi \
   --year 2026 --out reports/year.html "./chatgpt-export/conversations.json"
 ```
 
@@ -58,22 +58,22 @@ node bin/wrapped.mjs --scan-local --year 2026 --out reports/year.html
 只想用公开示例试跑效果：
 
 ```sh
-npx --yes @harzva/context-wrapped --example --theme dusk --out reports/example.html --video reports/example.mp4
-npx --yes @harzva/context-wrapped --example --theme paper --short --video reports/short.mp4
+npx --yes @zehuahao/context-wrapped --example --theme dusk --out reports/example.html --video reports/example.mp4
+npx --yes @zehuahao/context-wrapped --example --theme paper --short --video reports/short.mp4
 ```
 
 ### 2. 交给自己的智能体
 
 把下面这段话直接发给能在本机运行命令的智能体（完整步骤见 [SKILL.md](SKILL.md)）：
 
-> 请按 https://github.com/Harzva/context-wrapped 的 SKILL.md 在本机生成我的 AI 协作年报。优先用零依赖命令 npx @harzva/context-wrapped：先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。
+> 请按 https://github.com/Harzva/context-wrapped 的 SKILL.md 在本机生成我的 AI 协作年报。优先用零依赖命令 npx @zehuahao/context-wrapped：先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。
 
 先运行 `--stats` 输出汇总 JSON，让智能体只读汇总写 1 至 5 段纯文字解读到 `notes.json`（JSON 字符串数组，每段最多 240 字，避免 `/`、链接、路径、凭据与标记），再带 `--notes` 渲染成品：
 
 ```sh
-npx --yes @harzva/context-wrapped --scan-local --year 2026 --stats reports/summary.json
+npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --stats reports/summary.json
 # 智能体根据 summary.json 写好 reports/notes.json 后
-npx --yes @harzva/context-wrapped --scan-local --year 2026 --name 小林 \
+npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --name 小林 \
   --notes reports/notes.json --out reports/my-year.html \
   --share reports/read-only.html --video reports/my-year.mp4
 ```
@@ -126,7 +126,7 @@ npx --yes @harzva/context-wrapped --scan-local --year 2026 --name 小林 \
 | Pi / Grok | `pi`、`grok` | 本机 Pi 与 Grok 客户端会话日志 |
 | ChatGPT / ContextStudio / 通用 JSONL | 位置参数或浏览器拖放 | `conversations.json`（及数字分片）、`month-YYYY-MM.js` 或通用 `{ timestamp, sessionId, role: "user", content }` JSONL |
 
-浏览器单 JSON 文件上限为 128 MiB，大批量记录建议直接使用 `npx @harzva/context-wrapped --scan-local`。不要把同一批记录的原始日志与二次月度归档混在一起重复导入。
+浏览器单 JSON 文件上限为 128 MiB，大批量记录建议直接使用 `npx @zehuahao/context-wrapped --scan-local`。不要把同一批记录的原始日志与二次月度归档混在一起重复导入。
 
 ## 示例与口径
 
@@ -163,4 +163,4 @@ node bin/wrapped.mjs --offline --out context-wrapped.html
 
 本机运行引导与统计口径说明参考了 [else human bench](https://elsewhere.news/zh/bench)。配色、年轮、配乐和视频渲染独立实现。
 
-**English** · Local-first AI year in review across 15+ coding agents and chat tools with zero npm dependencies (`Node.js >= 22`). Run `npx --yes @harzva/context-wrapped --list-sources` then `--scan-local` to generate a standalone interactive HTML report, aggregate JSON, read-only share page, and a 9:16 portrait MP4 with optional original music — completely on your own device. Live static demos: [harzva.online](https://harzva.online/context-wrapped/) · [watchpaw.store](https://watchpaw.store/context-wrapped/). The interface is in Chinese.
+**English** · Local-first AI year in review across 15+ coding agents and chat tools with zero npm dependencies (`Node.js >= 22`). Run `npx --yes @zehuahao/context-wrapped --list-sources` then `--scan-local` to generate a standalone interactive HTML report, aggregate JSON, read-only share page, and a 9:16 portrait MP4 with optional original music — completely on your own device. Live static demos: [harzva.online](https://harzva.online/context-wrapped/) · [watchpaw.store](https://watchpaw.store/context-wrapped/). The interface is in Chinese.
