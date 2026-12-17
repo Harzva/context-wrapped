@@ -520,7 +520,8 @@
           kicker: '连珠炮 · 催更成瘾',
           metric,
           headline: '兄弟，你键盘上是不是只剩「继续」和回车两个键了？',
-          body: '等一下等一下——' + phraseDetail + '？！聊天框在你手里根本不是对话框，是加特林式电报发报机。AI 刚把上一句标点打完喘半口气，你反手就是一个「继续继续继续」，连标点符号都舍不得多给半个，模型看了都想连夜申请工伤鉴定。'
+          body: '等一下等一下——' + phraseDetail + '？！聊天框在你手里根本不是对话框，是加特林式电报发报机。AI 刚把上一句标点打完喘半口气，你反手就是一个「继续继续继续」，连标点符号都舍不得多给半个，模型看了都想连夜申请工伤鉴定——我怀疑你是在白嫖他的 Flash 免费额度。',
+          highlights: Object.freeze(['白嫖'])
         },
         editorial: {
           id: 'nudge-machine',
@@ -941,20 +942,27 @@
     if (detailCount > 0) uiEvidenceParts.push('改细节 ' + fmt(detailCount) + ' 次');
     if (m.signature) uiEvidenceParts.push(fmt(m.signature.count) + '× 招牌打磨句');
     const uiEvidence = uiEvidenceParts.slice(0, 2).join(' · ') || 'Web 界面与前端工程建议';
+    const uiStat = detailCount > 0 ? fmt(detailCount) + ' 次' : (m.axis('交互设计') > 0 ? fmt(m.axis('交互设计')) + ' 条' : '布局原语');
+    const uiStatSub = detailCount > 0
+      ? (m.axis('交互设计') > 0 ? '改细节 · 交互 ' + fmt(m.axis('交互设计')) + ' 条' : '改细节累计')
+      : 'Web 结构与排版';
     const uiRoast = m.signature
-      ? '与其连发 ' + fmt(m.signature.count) + ' 次「' + m.signature.phrase + '」让 AI 盲猜哪里别扭，不如直接把排版标尺和布局原语甩它脸上。'
+      ? '与其连发 ' + fmt(m.signature.count) + ' 次「' + m.signature.phrase + '」，不如直接把排版标尺和布局原语甩 AI 脸上。'
       : (detailCount >= 20
-        ? '与其拿 ' + fmt(detailCount) + ' 轮「改细节」跟 AI 逐像素拉扯，不如开局就把层级、留白和布局原语定死。'
-        : '少让 AI 用堆边框和阴影冒充“设计感”，用清晰的排版层级和内在布局原语一次做干净。');
+        ? '与其拿 ' + fmt(detailCount) + ' 轮「改细节」逐像素拉扯，不如开局就把间距和原语定死。'
+        : '少用堆边框冒充设计感，用字重、留白与布局原语一次做干净。');
 
     pool.push({
       score: 90 + (uiScore > 0 ? 30 : 0) + (detailCount >= 20 ? 15 : 0),
       item: {
         id: 'web-ui-craft',
-        tag: 'Web 界面与布局工程',
-        title: '用布局原语和排版层级，终结无休止的像素微调',
+        diagram: 'layout-primitives',
+        tag: 'Web 界面与布局',
+        stat: uiStat,
+        statSub: uiStatSub,
+        title: '用布局原语定结构，终结逐像素微调',
         evidence: uiEvidence,
-        takeaway: '做 Web 界面最忌靠多轮口头微调补救结构。把页面拆成 Stack / Grid / Cluster 等内在布局原语，优先用字重、字号、留白和克制油墨色拉开层级，减少盒中盒边框与花哨卡片堆叠；在第一轮就明确语义化 HTML 结构与间距标尺，能让前端改稿轮次直接减半。',
+        takeaway: '先定 Stack / Grid 间距标尺与字重层级，再用纯色面和留白分区，开局把结构锁死，前端改稿轮次直接减半。',
         roastLine: uiRoast,
         refs: Object.freeze([pickRef(REF_MAP.mdn), pickRef(REF_MAP.refactoringUi), pickRef(REF_MAP.everyLayout)])
       }
@@ -966,18 +974,25 @@
     if (autoScore > 0) qaEvidenceParts.push('自动化 ' + fmt(autoScore) + ' 条');
     if (m.axis('移动设备') > 0) qaEvidenceParts.push('移动设备 ' + fmt(m.axis('移动设备')) + ' 条');
     const qaEvidence = qaEvidenceParts.slice(0, 2).join(' · ') || '多视口与无障碍验收建议';
+    const qaStat = verifyCount > 0 ? fmt(verifyCount) + ' 次' : (autoScore > 0 ? fmt(autoScore) + ' 条' : '4 视口');
+    const qaStatSub = verifyCount > 0
+      ? (autoScore > 0 ? '做验证 · 自动化 ' + fmt(autoScore) + ' 条' : '高频手动验证')
+      : '多视口无障碍门禁';
     const qaRoast = verifyCount >= 30
-      ? '你把「做验证」干成了全年 ' + fmt(verifyCount) + ' 次的肌肉记忆——再不让 Playwright 替你加班，眼睛先比显卡报废。'
-      : '别再只靠肉眼扫一眼桌面端就点发布，320px 窄屏和键盘 Tab 键专治各种“我本地看着挺好”。';
+      ? '全年 ' + fmt(verifyCount) + ' 次「做验证」——再不让 Playwright 替你加班，眼睛先比显卡报废。'
+      : '别只扫一眼桌面端就发布，320px 窄屏和键盘 Tab 键专治“本地看着挺好”。';
 
     pool.push({
       score: 86 + (verifyCount >= 20 ? 26 : 0) + (autoScore > 0 ? 18 : 0) + (uiScore > 0 ? 10 : 0),
       item: {
         id: 'frontend-qa-a11y',
-        tag: '前端验收与无障碍门禁',
-        title: '把「肉眼看截图」升级为 Playwright 多视口与无障碍自动门禁',
+        diagram: 'viewport-gate',
+        tag: '前端验收与无障碍',
+        stat: qaStat,
+        statSub: qaStatSub,
+        title: '用 Playwright 四视口脚本接管肉眼验收',
         evidence: qaEvidence,
-        takeaway: '高频验收说明你对回归零容忍。把核心交互流、键盘焦点与 ARIA 状态（WAI-ARIA APG）、对比度及 44px 触控目标（WCAG 2.2）固化成 Playwright 自动化脚本，在 1440 / 768 / 390 / 320 四个视口一键跑完断言与截图，比人工逐轮追问「再检查一下」快十倍也稳十倍。',
+        takeaway: '把点击流、ARIA 焦点与 44px 触控断言固化成脚本，1440 / 768 / 390 / 320 一键跑完，比人工追问稳十倍。',
         roastLine: qaRoast,
         refs: Object.freeze([pickRef(REF_MAP.playwright), pickRef(REF_MAP.ariaApg), pickRef(REF_MAP.wcag)])
       }
@@ -991,20 +1006,27 @@
     if (m.tokens >= 1e7) ctxEvidenceParts.push(fmtTokens(m.tokens) + ' Token');
     if (agentScore > 0 && ctxEvidenceParts.length < 2) ctxEvidenceParts.push('智能体 ' + fmt(agentScore) + ' 条');
     const ctxEvidence = ctxEvidenceParts.slice(0, 3).join(' · ') || '智能体与上下文工程建议';
+    const ctxStat = m.longest >= 20 ? fmt(m.longest) + ' 轮' : (m.nudges >= 5 ? fmt(m.nudges) + ' 次' : '30 轮/段');
+    const ctxStatSub = m.longest >= 20
+      ? (m.nudges >= 5 ? '单场峰值 · ' + fmt(m.nudges) + ' 次纯续聊' : '单场最长深度')
+      : '分阶段上下文切片';
     const ctxRoast = m.longest >= 50
-      ? fmt(m.longest) + ' 轮不换上下文就像三年不重启电脑——不是跑不动，是每一步都在替前 ' + fmt(Math.max(10, m.longest - 20)) + ' 轮还债。'
+      ? fmt(m.longest) + ' 轮不换上下文像三年不重启电脑——每一步都在替前 ' + fmt(Math.max(10, m.longest - 20)) + ' 轮还债。'
       : (m.zhContinue >= 20
-        ? '给「继续」补一句“改到什么测试通过再停”，能把你的回车键寿命直接延长三年。'
-        : '别把三个不相关的需求挤进同一场对话，干净上下文比疯狂加长提示词管用得多。');
+        ? '给「继续」补一句“测过哪条再停”，回车键寿命直接延长三年。'
+        : '别把三个不相关需求塞进同一对话，干净上下文比长提示词管用。');
 
     pool.push({
       score: 88 + (agentScore > 0 ? 28 : 0) + (m.longest >= 30 ? 20 : 0) + (m.tokens >= 1e7 ? 12 : 0),
       item: {
         id: 'agent-context-engineering',
+        diagram: 'checkpoint',
         tag: '智能体与上下文工程',
-        title: '给超长会话设“检查点切片”，给「继续」写明停止条件',
+        stat: ctxStat,
+        statSub: ctxStatSub,
+        title: '30 轮切片留检查点，给「继续」写停止条件',
         evidence: ctxEvidence,
-        takeaway: '单场超过 30 轮后，早期尝试和报错堆栈会快速稀释核心约束并推高 Token 消耗。参考 Anthropic 的分阶段工作流设计：先写清完成定义与停止条件（输入、修改边界、验证命令），每个阶段沉淀 10 行决策快照后另起干净会话，既保连续性，又让缓存和推理始终保持高信噪比。',
+        takeaway: '单场超 30 轮后旧尝试会稀释核心约束。先写明验收停止条件，每阶段沉淀 10 行决策快照另起干净会话。',
         roastLine: ctxRoast,
         refs: Object.freeze([pickRef(REF_MAP.anthropicAgents), pickRef(REF_MAP.openaiPrompt)])
       }
@@ -1017,18 +1039,25 @@
     if (buildCount > 0 && perfEvidenceParts.length < 2) perfEvidenceParts.push('做功能 ' + fmt(buildCount) + ' 次');
     if (m.totalChars >= 10000 && perfEvidenceParts.length < 2) perfEvidenceParts.push('输入 ' + fmtChars(m.totalChars));
     const perfEvidence = perfEvidenceParts.slice(0, 2).join(' · ') || '现代 Web 架构与性能基线';
+    const perfStat = deployCount > 0 ? fmt(deployCount) + ' 次' : (m.axis('后端云端') > 0 ? fmt(m.axis('后端云端')) + ' 条' : 'CWV 基线');
+    const perfStatSub = deployCount > 0
+      ? (m.axis('后端云端') > 0 ? '发布部署 · 后端 ' + fmt(m.axis('后端云端')) + ' 条' : '累计上线发布')
+      : 'LCP / INP / CLS';
     const perfRoast = deployCount >= 20
-      ? '上线发布跑了 ' + fmt(deployCount) + ' 次，顺手盯一眼 INP 和 CLS——用户点一下卡半秒，再炫的架构也像 PPT。'
-      : '静态 HTML + 零冗余依赖能解决的事，别动不动塞进 2MB 运行时框架再回来修首屏白屏。';
+      ? '发布跑了 ' + fmt(deployCount) + ' 次，顺手盯一眼 INP 和 CLS——点一下卡半秒，再炫的架构也像 PPT。'
+      : '静态 HTML 能解决的事，别塞进 2MB 框架再回来修首屏白屏。';
 
     pool.push({
       score: 80 + (backendScore > 0 ? 18 : 0) + (deployCount >= 10 ? 16 : 0) + (uiScore > 0 ? 12 : 0) + (buildCount >= 20 ? 10 : 0),
       item: {
         id: 'web-perf-vitals',
+        diagram: 'web-vitals',
         tag: '现代 Web 性能与交付',
-        title: '把 Core Web Vitals 与静态优先架构写进上线基线',
+        stat: perfStat,
+        statSub: perfStatSub,
+        title: '把 Core Web Vitals 静态优先写进上线基线',
         evidence: perfEvidence,
-        takeaway: '从 Demo 走向长期公开访问的 Web 产品时，零不必要请求、可控脚本体积与稳定的 LCP / INP / CLS 决定真实打开手感。用 web.dev 的关键渲染路径检查清单约束字体、图片尺寸与动画合成层，让页面在桌面和手机上都秒开且不跳动。',
+        takeaway: '零多余请求、控脚本体积，并用 web.dev 渲染清单守住 LCP / INP / CLS，让桌面与手机端都秒开不跳动。',
         roastLine: perfRoast,
         refs: Object.freeze([pickRef(REF_MAP.webdev), pickRef(REF_MAP.cwv), pickRef(REF_MAP.mdn)])
       }
@@ -1040,12 +1069,15 @@
         score: 82 + (debugCount >= 40 ? 22 : 0) + (backendScore > uiScore ? 15 : 0),
         item: {
           id: 'repro-debug-contract',
+          diagram: 'debug-loop',
           tag: '系统排障与契约验证',
-          title: '用最小复现命令替代口头排障，把多轮试错压进三轮内',
+          stat: debugCount > 0 ? fmt(debugCount) + ' 次' : '3 轮闭环',
+          statSub: debugCount > 0 ? '排故障 · 复现优先' : '最小复现闭环',
+          title: '用最小复现命令把多轮排障压进三轮',
           evidence: (debugCount > 0 ? '排故障 ' + fmt(debugCount) + ' 次' : '系统与工程排障') +
             (m.axis('后端云端') > 0 ? ' · 后端云端 ' + fmt(m.axis('后端云端')) + ' 条' : ''),
-          takeaway: '跨环境排查和脚本修复最怕上下文残缺。开场第一条就给清最小复现命令、实际报错与预期断言，先让智能体只读定位根因再做有界改动，最后自动回跑同一条验证命令收口，避免边猜边改把现场越改越乱。',
-          roastLine: '与其跟 AI 玩十轮“你猜我环境哪报错了”，不如开场直接把最小复现命令和断言拍在桌上。',
+          takeaway: '开场直接给最小复现命令、实测报错与预期断言，先只读定位根因再有界修改并原命令复验。',
+          roastLine: '与其跟 AI 玩十轮“猜我哪报错了”，不如开场把最小复现命令拍在桌上。',
           refs: Object.freeze([pickRef(REF_MAP.anthropicAgents), pickRef(REF_MAP.playwright), pickRef(REF_MAP.openaiPrompt)])
         }
       });
@@ -1057,13 +1089,16 @@
         score: 85 + (m.oneShotRate >= 0.72 ? 24 : 0) + (m.total < 120 ? 15 : 0),
         item: {
           id: 'structured-spec-template',
-          tag: '结构化提示与 Web 交付标准',
-          title: '把高频请求沉淀成三段式规格模板，首轮就命中有用成品',
+          diagram: 'spec-template',
+          tag: '结构化提示与交付标准',
+          stat: m.sessions > 0 ? pct(m.oneShot, m.sessions) : '3 段模板',
+          statSub: m.sessions > 0 ? '单轮会话占比' : '首轮命中规范',
+          title: '三段式起手模板，首轮直出可用成品',
           evidence: m.sessions > 0
             ? pct(m.oneShot, m.sessions) + ' 单轮会话 · 共 ' + fmt(m.total) + ' 条输入'
             : '高效首轮提示规范',
-          takeaway: '即问即走最怕信息不全导致答案泛泛。为常做任务固定三段式起手模板：「目标读者与场景 + 硬约束与禁止项 + 一个合格样例」；生成网页或组件时顺手补上语义化标签与移动端适配底线，首轮可用率会明显提高。',
-          roastLine: '只丢一句「帮我做个好看的页面」，AI 只能凭记忆给你端上一盘默认蓝紫渐变卡片。',
+          takeaway: '固定「目标场景 + 硬约束禁区 + 合格样例」三段模板，顺带写明语义标签与窄屏底线，首轮即用。',
+          roastLine: '只丢一句「做个好看页面」，AI 只能凭记忆端上一盘默认蓝紫渐变卡片。',
           refs: Object.freeze([pickRef(REF_MAP.openaiPrompt), pickRef(REF_MAP.mdn), pickRef(REF_MAP.webdev)])
         }
       });

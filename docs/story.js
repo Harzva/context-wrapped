@@ -778,6 +778,149 @@
       '仅统计有有效输入的会话。若包含可匹配的 Codex 或 Claude 用量，会累加可核对的计数增量或去重后的消息用量。缺少记录时不推算。');
   }
 
+  function appendHighlighted(parent, text, highlights) {
+    const raw = String(text ?? '');
+    const terms = Array.isArray(highlights) ? highlights.filter(t => typeof t === 'string' && t.length) : [];
+    if (!terms.length) { parent.textContent = raw; return; }
+    let pos = 0;
+    while (pos < raw.length) {
+      let bestIdx = -1, bestTerm = '';
+      for (const term of terms) {
+        const idx = raw.indexOf(term, pos);
+        if (idx !== -1 && (bestIdx === -1 || idx < bestIdx || (idx === bestIdx && term.length > bestTerm.length))) {
+          bestIdx = idx;
+          bestTerm = term;
+        }
+      }
+      if (bestIdx === -1) {
+        parent.append(document.createTextNode(raw.slice(pos)));
+        break;
+      }
+      if (bestIdx > pos) parent.append(document.createTextNode(raw.slice(pos, bestIdx)));
+      parent.append(el('span', 'roast-hl', bestTerm));
+      pos = bestIdx + bestTerm.length;
+    }
+  }
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+
+  function buildAdviceDiagram(item) {
+    const kind = item.diagram || 'spec-template';
+    const svg = svgEl('svg', { viewBox: '0 0 360 98', class: 'advice-svg', 'aria-hidden': 'true' });
+    const g = svgEl('g', { 'font-family': 'Inter, "PingFang SC", sans-serif' });
+    svg.append(g);
+
+    if (kind === 'checkpoint') {
+      // Left: bloated fading single thread -> Right: 3 crisp checkpointed stages
+      g.append(svgEl('text', { x: 10, y: 17, fill: 'var(--muted)', 'font-size': 10.5, 'font-weight': 600 }, '单线堆叠 · 上下文稀释'));
+      g.append(svgEl('rect', { x: 10, y: 27, width: 132, height: 10, rx: 2, fill: 'var(--orchid)', opacity: '0.26' }));
+      g.append(svgEl('rect', { x: 10, y: 27, width: 34, height: 10, rx: 2, fill: 'var(--orchid)', opacity: '0.82' }));
+      g.append(svgEl('line', { x1: 10, y1: 48, x2: 142, y2: 48, stroke: 'var(--selected)', 'stroke-width': 1 }));
+      for (const px of [10, 44, 78, 112, 142]) {
+        g.append(svgEl('line', { x1: px, y1: 45, x2: px, y2: 51, stroke: 'var(--muted)', 'stroke-width': 1, opacity: '0.55' }));
+      }
+      g.append(svgEl('text', { x: 10, y: 68, fill: 'var(--orchid)', 'font-size': 11, 'font-weight': 680 }, item.stat || '206 轮'));
+      g.append(svgEl('text', { x: 142, y: 68, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': 10 }, '约束衰减'));
+      // Arrow
+      g.append(svgEl('path', { d: 'M154 38 L172 38 M167 33 L173 38 L167 43', fill: 'none', stroke: 'var(--violet)', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+      // Right: 3 clean sliced stages
+      g.append(svgEl('text', { x: 186, y: 17, fill: 'var(--heading)', 'font-size': 10.5, 'font-weight': 650 }, '检查点切片 · 30 轮/段'));
+      const segs = [[186, 'S1'], [244, 'S2'], [302, 'S3']];
+      segs.forEach(([x, lbl], idx) => {
+        g.append(svgEl('rect', { x, y: 27, width: 42, height: 10, rx: 2, fill: idx === 1 ? 'var(--violet)' : 'var(--aqua)' }));
+        g.append(svgEl('circle', { cx: x + 42, cy: 32, r: 4, fill: 'var(--page)', stroke: 'var(--violet)', 'stroke-width': 1.8 }));
+        g.append(svgEl('text', { x: x + 21, y: 55, 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': 10.5, 'font-weight': 640 }, lbl));
+        if (idx < 2) g.append(svgEl('line', { x1: x + 47, y1: 32, x2: x + 57, y2: 32, stroke: 'var(--muted)', 'stroke-dasharray': '2 2', 'stroke-width': 1.2 }));
+      });
+      g.append(svgEl('text', { x: 186, y: 78, fill: 'var(--aqua)', 'font-size': 10.5, 'font-weight': 640 }, '● 10 行快照交接'));
+      g.append(svgEl('text', { x: 350, y: 78, 'text-anchor': 'end', fill: 'var(--violet)', 'font-size': 10.5, 'font-weight': 640 }, '明确停止条件'));
+    } else if (kind === 'viewport-gate') {
+      // 4 crisp proportional viewport frames: 1440 / 768 / 390 / 320 + checkmarks
+      const frames = [
+        { x: 12, y: 12, w: 122, h: 60, label: '1440', col: 'var(--violet)' },
+        { x: 152, y: 12, w: 72, h: 60, label: '768', col: 'var(--aqua)' },
+        { x: 242, y: 16, w: 46, h: 56, label: '390', col: 'var(--orchid)' },
+        { x: 304, y: 22, w: 38, h: 50, label: '320', col: 'var(--aqua)' }
+      ];
+      for (const f of frames) {
+        g.append(svgEl('rect', { x: f.x, y: f.y, width: f.w, height: f.h, rx: 3, fill: 'var(--surface)', stroke: f.col, 'stroke-width': 1.5 }));
+        g.append(svgEl('line', { x1: f.x + 6, y1: f.y + 12, x2: f.x + f.w - 6, y2: f.y + 12, stroke: 'var(--selected)', 'stroke-width': 2 }));
+        g.append(svgEl('rect', { x: f.x + 6, y: f.y + 19, width: Math.max(12, f.w * 0.45), height: 6, rx: 1, fill: f.col, opacity: '0.28' }));
+        g.append(svgEl('circle', { cx: f.x + f.w - 9, cy: f.y + f.h - 9, r: 4.5, fill: f.col }));
+        g.append(svgEl('path', { d: `M${f.x + f.w - 11} ${f.y + f.h - 9} L${f.x + f.w - 9.4} ${f.y + f.h - 7.3} L${f.x + f.w - 6.7} ${f.y + f.h - 10.8}`, fill: 'none', stroke: 'var(--page)', 'stroke-width': 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        g.append(svgEl('text', { x: f.x + f.w / 2, y: 89, 'text-anchor': 'middle', fill: 'var(--muted)', 'font-size': 10.5, 'font-weight': 640 }, f.label + 'px'));
+      }
+    } else if (kind === 'web-vitals') {
+      // 3 crisp horizontal ruler gauges for LCP / INP / CLS
+      const gauges = [
+        { y: 22, name: 'LCP', target: '< 2.5s', pct: 0.72, col: 'var(--aqua)' },
+        { y: 51, name: 'INP', target: '< 200ms', pct: 0.64, col: 'var(--violet)' },
+        { y: 80, name: 'CLS', target: '< 0.10', pct: 0.56, col: 'var(--orchid)' }
+      ];
+      for (const r of gauges) {
+        g.append(svgEl('text', { x: 10, y: r.y + 4, fill: 'var(--heading)', 'font-size': 11.5, 'font-weight': 700 }, r.name));
+        g.append(svgEl('rect', { x: 54, y: r.y - 4, width: 220, height: 6, rx: 3, fill: 'var(--soft)' }));
+        const goodW = Math.round(220 * r.pct);
+        g.append(svgEl('rect', { x: 54, y: r.y - 4, width: goodW, height: 6, rx: 3, fill: r.col, opacity: '0.88' }));
+        const mx = 54 + goodW;
+        g.append(svgEl('polygon', { points: `${mx},${r.y - 7} ${mx + 4.5},${r.y - 1} ${mx},${r.y + 5} ${mx - 4.5},${r.y - 1}`, fill: 'var(--heading)' }));
+        g.append(svgEl('text', { x: 350, y: r.y + 4, 'text-anchor': 'end', fill: 'var(--muted)', 'font-size': 10.5, 'font-weight': 620 }, r.target));
+      }
+    } else if (kind === 'layout-primitives') {
+      // Blueprint showing Stack / Grid / Cluster structural primitives & type scale
+      g.append(svgEl('text', { x: 12, y: 16, fill: 'var(--muted)', 'font-size': 10, 'font-weight': 680 }, 'STACK'));
+      g.append(svgEl('rect', { x: 12, y: 23, width: 92, height: 14, rx: 2, fill: 'var(--violet)', opacity: '0.82' }));
+      g.append(svgEl('rect', { x: 12, y: 42, width: 92, height: 11, rx: 2, fill: 'var(--violet)', opacity: '0.32' }));
+      g.append(svgEl('rect', { x: 12, y: 58, width: 64, height: 11, rx: 2, fill: 'var(--soft)' }));
+      g.append(svgEl('text', { x: 12, y: 88, fill: 'var(--ink)', 'font-size': 10.5, 'font-weight': 560 }, '字号 · 留白秩序'));
+
+      g.append(svgEl('text', { x: 128, y: 16, fill: 'var(--muted)', 'font-size': 10, 'font-weight': 680 }, 'GRID'));
+      for (let c = 0; c < 3; c++) {
+        g.append(svgEl('rect', { x: 128 + c * 36, y: 23, width: 30, height: 46, rx: 2, fill: c === 0 ? 'var(--aqua)' : 'var(--soft)', opacity: c === 0 ? '0.78' : '1' }));
+      }
+      g.append(svgEl('text', { x: 128, y: 88, fill: 'var(--ink)', 'font-size': 10.5, 'font-weight': 560 }, '对称网格零孤卡'));
+
+      g.append(svgEl('text', { x: 254, y: 16, fill: 'var(--muted)', 'font-size': 10, 'font-weight': 680 }, 'CLUSTER'));
+      g.append(svgEl('rect', { x: 254, y: 23, width: 42, height: 16, rx: 2, fill: 'var(--orchid)', opacity: '0.8' }));
+      g.append(svgEl('rect', { x: 302, y: 23, width: 46, height: 16, rx: 2, fill: 'var(--soft)' }));
+      g.append(svgEl('rect', { x: 254, y: 45, width: 62, height: 16, rx: 2, fill: 'var(--soft)' }));
+      g.append(svgEl('rect', { x: 322, y: 45, width: 26, height: 16, rx: 2, fill: 'var(--aqua)', opacity: '0.45' }));
+      g.append(svgEl('text', { x: 254, y: 88, fill: 'var(--ink)', 'font-size': 10.5, 'font-weight': 560 }, '内容驱动换行'));
+    } else if (kind === 'debug-loop') {
+      const steps = [
+        { x: 12, label: '01 复现命令', sub: '输入 + 实测报错', col: 'var(--orchid)' },
+        { x: 131, label: '02 只读定位', sub: '查根因不盲改', col: 'var(--violet)' },
+        { x: 250, label: '03 原命令复验', sub: '断言通过收口', col: 'var(--aqua)' }
+      ];
+      steps.forEach((s, i) => {
+        g.append(svgEl('rect', { x: s.x, y: 22, width: 98, height: 52, rx: 3, fill: 'var(--surface)', stroke: s.col, 'stroke-width': 1.5 }));
+        g.append(svgEl('text', { x: s.x + 10, y: 44, fill: 'var(--heading)', 'font-size': 10.5, 'font-weight': 680 }, s.label));
+        g.append(svgEl('text', { x: s.x + 10, y: 62, fill: 'var(--muted)', 'font-size': 9.5 }, s.sub));
+        if (i < 2) g.append(svgEl('path', { d: `M${s.x + 102} 48 L${s.x + 115} 48 M${s.x + 111} 44 L${s.x + 116} 48 L${s.x + 111} 52`, fill: 'none', stroke: 'var(--muted)', 'stroke-width': 1.5, 'stroke-linecap': 'round' }));
+      });
+    } else {
+      // spec-template: 3 layered blueprint bands
+      const rows = [
+        { y: 12, idx: '01', label: '目标场景与读者', col: 'var(--violet)', w: 220 },
+        { y: 40, idx: '02', label: '硬约束与禁止项', col: 'var(--orchid)', w: 260 },
+        { y: 68, idx: '03', label: '合格样例 + 窄屏底线', col: 'var(--aqua)', w: 295 }
+      ];
+      for (const r of rows) {
+        g.append(svgEl('rect', { x: 12, y: r.y, width: r.w, height: 22, rx: 2, fill: 'var(--surface)' }));
+        g.append(svgEl('rect', { x: 12, y: r.y, width: 4, height: 22, rx: 1, fill: r.col }));
+        g.append(svgEl('text', { x: 24, y: r.y + 14.5, fill: r.col, 'font-size': 10.5, 'font-weight': 700 }, r.idx));
+        g.append(svgEl('text', { x: 46, y: r.y + 14.5, fill: 'var(--heading)', 'font-size': 11, 'font-weight': 620 }, r.label));
+      }
+    }
+    return svg;
+  }
+
   function renderTone(tone) {
     if (!activePersona) return;
     activeTone = tone === 'editorial' ? 'editorial' : 'roast';
@@ -792,7 +935,11 @@
         const card = el('article', 'roast-item');
         if (item.tag) card.append(el('span', 'roast-tag', item.tag));
         if (item.headline) card.append(el('h4', 'roast-headline', item.headline));
-        if (item.body) card.append(el('p', '', item.body));
+        if (item.body) {
+          const p = document.createElement('p');
+          appendHighlighted(p, item.body, item.highlights);
+          card.append(p);
+        }
         host.append(card);
       }
     }
@@ -849,19 +996,38 @@
     host.replaceChildren();
 
     if (personaData?.advice?.length) {
-      put('advice-note', '结合你的真实数据画像与 Web / 智能体工程实践生成的针对性建议，附权威参考文档。');
-      for (const item of personaData.advice) {
-        const row = el('div', 'advice-line');
-        const evidence = el('span', 'advice-evidence', item.evidence || item.tag || '');
-        const title = el('h3', '', item.title || '');
-        const body = el('div', 'advice-body');
-        if (item.tag) body.append(el('span', 'advice-tag', item.tag));
-        if (item.takeaway) body.append(el('p', '', item.takeaway));
+      host.className = 'advice-grid';
+      put('advice-note', '围绕你的真实高频动作提炼，配机制图解与权威参考。');
+      personaData.advice.forEach((item, idx) => {
+        const card = el('article', 'advice-card');
+
+        const head = el('div', 'advice-card-head');
+        const meta = el('div', 'advice-card-meta');
+        meta.append(
+          el('span', 'advice-num', String(idx + 1).padStart(2, '0')),
+          el('span', 'advice-tag', item.tag || '')
+        );
+        const metric = el('div', 'advice-metric');
+        metric.append(
+          el('strong', 'advice-stat', item.stat || item.evidence || ''),
+          el('span', 'advice-stat-sub', item.statSub || item.evidence || '')
+        );
+        head.append(meta, metric);
+
+        const visual = el('div', 'advice-visual');
+        visual.append(buildAdviceDiagram(item));
+
+        const title = el('h3', 'advice-card-title', item.title || '');
+        const copy = el('p', 'advice-copy', item.takeaway || '');
+
+        card.append(head, visual, title, copy);
+
         if (item.roastLine) {
           const roast = el('p', 'advice-roast', item.roastLine);
           roast.hidden = activeTone !== 'roast';
-          body.append(roast);
+          card.append(roast);
         }
+
         if (Array.isArray(item.refs) && item.refs.length) {
           const refs = el('div', 'advice-refs');
           for (const ref of item.refs) {
@@ -876,14 +1042,15 @@
             link.textContent = (ref.name || href) + ' ↗';
             refs.append(link);
           }
-          if (refs.childNodes.length) body.append(refs);
+          if (refs.childNodes.length) card.append(refs);
         }
-        row.append(evidence, title, body);
-        host.append(row);
-      }
+
+        host.append(card);
+      });
       return;
     }
 
+    host.className = '';
     const list = WrappedChapters.tips(r);
     put('advice-note', list.length ? '根据这批记录挑出的建议。输入次数只能说明使用方式，无法衡量工作质量。' : '');
     if (!list.length) host.append(el('p', 'chart-insight', '这批记录暂时不足以判断重复习惯。保留几次完整的多轮讨论，再来看看。'));

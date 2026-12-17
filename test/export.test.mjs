@@ -75,9 +75,14 @@ test('WrappedPersona builds safe dual-tone critiques, authoritative HTTPS refs, 
   assert.equal(out.archetype.traits.length, 3);
   assert.ok(out.roasts.roast.length >= 3 && out.roasts.roast.length <= 4);
   assert.equal(out.roasts.editorial.length, out.roasts.roast.length);
+  const nudgeRoast = out.roasts.roast.find(r => r.id === 'nudge-machine');
+  assert.ok(nudgeRoast);
+  assert.match(nudgeRoast.body, /我怀疑你是在白嫖他的 Flash 免费额度/);
+  assert.ok(Array.isArray(nudgeRoast.highlights) && nudgeRoast.highlights.includes('白嫖'));
   assert.ok(out.advice.length >= 3 && out.advice.length <= 4);
   for (const item of out.advice) {
-    assert.ok(item.title && item.takeaway && item.roastLine);
+    assert.ok(item.title && item.takeaway && item.roastLine && item.diagram && item.stat);
+    assert.ok(item.takeaway.length <= 80, `advice takeaway too verbose: ${item.takeaway.length}`);
     assert.ok(item.refs.length >= 1);
     for (const ref of item.refs) assert.match(ref.url, /^https:\/\//);
   }
