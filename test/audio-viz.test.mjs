@@ -118,8 +118,8 @@ test('artSVG wraps static outer ticks in .outer-bars and places month numerals a
   assert.equal(paths2024.length, 366);
 });
 
-test('WrappedExhibit.outerBars delivers explosive 360-degree travel, bass recoil, dual peak-hold caps, r1 <= 305 safety, and exact calm return across all 5 themes', () => {
-  assert.equal(WrappedThemes.list.length, 5);
+test('WrappedExhibit.outerBars delivers explosive 360-degree travel, bass recoil, dual peak-hold caps, r1 <= 305 safety, and exact calm return across all 6 themes', () => {
+  assert.equal(WrappedThemes.list.length, 6);
   const daily = WrappedExhibit.normalizeDaily(WrappedExample);
   const peak = Math.max(1, ...daily);
   const signal = daily.map(v => Math.sqrt(v / peak));

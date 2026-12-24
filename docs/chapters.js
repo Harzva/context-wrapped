@@ -109,6 +109,12 @@
     model:'常用模型', tokens:'Token 用量', months:'月度轨迹', calendar:'忙碌时刻', depth:'多轮跟进',
     radar:'协作画像', advice:'下次试试', finale:'年度分享卡'
   };
+  const TOYBOX_TITLES = {
+    cover:'封面总览', projects:'工程版图', rhythm:'星期节奏', peak:'火力全开', year:'年度热力',
+    cloud:'心智词云', radar:'八维画像', hours:'昼夜作息', depth:'对话深度', phrase:'招牌口头禅',
+    intent:'意图与主题', tools:'星际舰队', models:'算力账本', advice:'明年小纸条',
+    close:'专属年份卡', finale:'专属年份卡'
+  };
   const modelNames = new Set(['GPT','Claude','Kimi','Gemini','DeepSeek','Qwen','GLM','Grok','Llama','Hunyuan']);
   const ALLOWED_FAMILIES = new Set(['GPT','Claude','Gemini','Kimi','DeepSeek','Qwen','GLM','Grok','Llama','Hunyuan','Other']);
   const MODEL_PROVIDERS = new Set([
@@ -415,11 +421,47 @@
       months:view.months.filter(Boolean).length>1, calendar:true, depth:true,
       radar:d.radar.filter(a=>a.count>0).length>=2, advice:d.tips.length>0, finale:true
     };
-    const scenes = report.short
-      ? ['cover','phrase',cloud?'cloud':enabled.intent?'intent':enabled.tools?'tools':'months','calendar','depth','finale'].filter(k=>enabled[k])
-      : Object.keys(titles).filter(k=>enabled[k]);
+    const isToybox = Boolean(
+      globalThis.WrappedToyboxScenes?.render &&
+      globalThis.WrappedThemes?.get?.(report.theme)?.id === 'toybox'
+    );
+    let scenes;
+    if (isToybox) {
+      const hasExtra = Boolean(globalThis.WrappedToyboxExtraScenes?.render);
+      const closingKey = hasExtra ? 'close' : 'finale';
+      if (report.short) {
+        scenes = ['cover','projects','rhythm','peak','year',closingKey];
+      } else if (hasExtra) {
+        const hasDepth = (Array.isArray(report.depth) && report.depth.some(n => num(n) > 0))
+          || view.longest > 0 || d.totalChars > 0;
+        const extraEnabled = {
+          cloud: enabled.cloud,
+          radar: enabled.radar,
+          hours: view.hours.some(h => h > 0),
+          depth: hasDepth,
+          phrase: Boolean(view.signature || view.nudgeCount >= 3 || view.topPhrase),
+          intent: enabled.intent,
+          tools: Boolean(enabled.tools || view.tools.length > 0),
+          models: Boolean(enabled.model || enabled.tokens),
+          advice: enabled.advice
+        };
+        const extras = ['cloud','radar','hours','depth','phrase','intent','tools','models','advice']
+          .filter(k => extraEnabled[k]);
+        scenes = ['cover','projects','rhythm','peak','year',...extras,'close'];
+      } else {
+        const extras = ['phrase','cloud','tools','model','tokens','depth','radar'].filter(k=>enabled[k]);
+        scenes = ['cover','projects','rhythm','peak','year',...extras,'finale'];
+      }
+    } else {
+      scenes = report.short
+        ? ['cover','phrase',cloud?'cloud':enabled.intent?'intent':enabled.tools?'tools':'months','calendar','depth','finale'].filter(k=>enabled[k])
+        : Object.keys(titles).filter(k=>enabled[k]);
+    }
     const frames = scenes.length*FRAMES;
-    const labels = scenes.map(k=>k==='phrase' && !view.signature && view.nudgeCount<3 && !view.topPhrase ? '对话的开头' : titles[k]);
+    const labels = scenes.map(k=>{
+      if (isToybox && TOYBOX_TITLES[k]) return TOYBOX_TITLES[k];
+      return k==='phrase' && !view.signature && view.nudgeCount<3 && !view.topPhrase ? '对话的开头' : titles[k];
+    });
     return {scenes,labels,frames,duration:frames/FPS,step:FRAMES/FPS,fps:FPS};
   }
 
@@ -1338,13 +1380,21 @@
       const index = Math.floor(frame/FRAMES);
       const elapsed = (frame%FRAMES)/FPS;
       const progress = (frame%FRAMES)/(FRAMES-1);
+      const sceneName = timeline.scenes[index];
       ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
       ctx.globalAlpha=1;
+      if (C.id === 'toybox' && globalThis.WrappedToyboxScenes?.isHandled?.(sceneName)) {
+        const reduced = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const handled = globalThis.WrappedToyboxScenes.render(ctx, sceneName, view, {
+          report, theme: C, seconds: elapsed, progress, reduced, index, width: W, height: H
+        });
+        if (handled) return {frame,scene:index,progress,duration:timeline.duration};
+      }
       drawBackdrop(ctx,index,time);
       drawHeader(ctx,view,timeline.labels[index],time);
       // Hard cuts. Only chart geometry can follow the beat. All text remains
       // on its final baseline, including frame zero and the last frame.
-      draws[timeline.scenes[index]](ctx,view,elapsed,progress);
+      (draws[sceneName] || draws.finale)(ctx,view,elapsed,progress);
       return {frame,scene:index,progress,duration:timeline.duration};
     };
   }

@@ -230,6 +230,8 @@
     stats: () => window.saveYear(current, 'json'),
     poster: () => window.previewPoster(current, !reports.length)
   });
+  const initialTheme = globalThis.WrappedViewer?.requestedTheme?.();
+  if (initialTheme) current.theme = initialTheme.id;
   draw();
   if (window.location?.hash === '#import') window.showImport();
 })();

@@ -258,9 +258,28 @@
       host.append(button);
     }
   }
+  function hashParams() {
+    const raw=(typeof location!=='undefined' && location.hash ? location.hash.slice(1) : '').trim();
+    if (!raw) return {raw:'',params:null};
+    return {raw,params:raw.includes('=')?new URLSearchParams(raw):null};
+  }
+  function requestedTheme() {
+    if (typeof location==='undefined') return null;
+    const search=location.search?new URLSearchParams(location.search).get('theme'):null;
+    if (search) {
+      const hit=WrappedThemes.find(search);
+      if (hit) return hit;
+    }
+    const {raw,params}=hashParams();
+    const fromParam=params?.get('theme');
+    if (fromParam) return WrappedThemes.find(fromParam) || null;
+    if (raw && !get(raw)) return WrappedThemes.find(raw) || null;
+    return null;
+  }
   function apply(theme, resetAtlas = false) {
     activeTheme=theme;
     document.body.dataset.skin=theme.id;
+    document.body.dataset.theme=theme.id;
     ['--ink-spot','--blue-spot','--rose-spot'].forEach((key,i)=>{
       document.body.style.setProperty(key,theme.page[i]);
     });
@@ -450,6 +469,15 @@
     const dx=e.changedTouches[0].clientX-touch;
     if (Math.abs(dx)>45) seek(selected+(dx<0?1:-1));
   },{passive:true});
+  window.addEventListener('hashchange',()=>{
+    if (!report) return;
+    const hit=requestedTheme();
+    if (hit && activeTheme!==hit) {
+      report.theme=hit.id;
+      apply(hit);
+      if (dialog.open) { draw=create(stage,report); render(); }
+    }
+  });
   palette(get('skin-choices'));
   palette(get('chapter-skins'));
   get('watch-year').onclick=()=>open();
@@ -472,6 +500,6 @@
       apply(skin(r.theme), changed);
       syncArtNote();
       lengthChanged(r);
-    },lengthChanged,open,syncArtNote
+    },lengthChanged,open,syncArtNote,requestedTheme
   });
 })();

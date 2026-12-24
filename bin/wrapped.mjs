@@ -9,6 +9,10 @@ import { reader, viewerKit } from './reader.mjs';
 import { movie } from './video.mjs';
 import { parseSourceFilter } from '../local/collectors/sources/filter.js';
 import '../docs/themes.js';
+import '../docs/badges.js';
+import '../docs/toybox-mascot.js';
+import '../docs/toybox-scenes.js';
+import '../docs/toybox-extra-scenes.js';
 import '../docs/chapters.js';
 import '../local/download.js';
 
@@ -26,7 +30,7 @@ const usage = [
   '--home <dir> 覆盖主目录路径（配合 --scan-local / --list-sources）。',
   '--stats 写汇总 JSON，--notes 读自己的智能体撰写的解读 JSON，--name 指定公开昵称。',
   '--video 在本机用 Chrome 导出 MP4，可追加 --silent 关闭配乐。--share 写只读 HTML，不上传。',
-  '--theme 选择 aurora、dusk、swiss、celadon 或 paper。--short 选择精简版。',
+  '--theme 选择 aurora、dusk、swiss、celadon、paper 或 toybox（漫游手账）。--short 选择精简版。',
   '--hide-projects 隐藏工程名（默认包含脱敏工程名，仅自动移除凭据密钥；保留 --include-projects 兼容参数）。',
   '--hide-cost 隐藏模型估值金额。',
   '--example 使用已公开的 Harzva 年报，不能和会话目录或 --scan-local 混用。',

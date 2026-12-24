@@ -27,7 +27,7 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
     '光是这句话，我就说了 54 次。<br>今年我和 AI 聊了 2,190 场，最长那次聊了 206 轮。' :
     '在 '+report.days.toLocaleString('zh-CN')+' 个活跃日里，我和 AI 聊了 '+report.sessions.toLocaleString('zh-CN')+' 场，发出 '+report.total.toLocaleString('zh-CN')+' 条消息。';
   const asset = name => assets[name];
-  const scripts = ['pricing.js','persona.js','themes.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js'];
+  const scripts = ['pricing.js','persona.js','themes.js','badges.js','toybox-mascot.js','toybox-scenes.js','toybox-extra-scenes.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js'];
   const inline = s=>'\x3cscript nonce="'+nonce+'">'+s.replace(/<\/script/gi,'<\\/script')+ '\x3c/script>';
   const scriptTags = hosted ? ['example.js',...scripts].map(f=>'\x3cscript src="'+prefix+f+'">\x3c/script>').join('\n  ') :
     inline('globalThis.WrappedExample = '+JSON.stringify(report).replaceAll('<','\\u003c')+';')+'\n'+scripts.map(f=>inline(asset(f))).join('\n');

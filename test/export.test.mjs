@@ -17,8 +17,8 @@ test('the hosted site is reproducible and has no local generator or video assets
   const root = new URL('../docs/',import.meta.url);
   const files=readdirSync(root,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
   assert.deepEqual(files.map(d=>d.name).sort(),[
-    '.nojekyll','chapters.js','example.js','exhibit.js','index.html','index.html','persona.js','player.js',
-    'preview.jpg','pricing.js','reader.js','score.js','story.js','style.css','themes.js','viewer.js','xray.js'
+    '.nojekyll','badges.js','chapters.js','example.js','exhibit.js','index.html','index.html','persona.js','player.js',
+    'preview.jpg','pricing.js','reader.js','score.js','story.js','style.css','themes.js','toybox-extra-scenes.js','toybox-mascot.js','toybox-scenes.js','viewer.js','xray.js'
   ].sort());
   for (const [path,landing] of [['index.html',true],['share/harzva/index.html',false]]) {
     const code=readFileSync(new URL(path,root),'utf8');
@@ -56,7 +56,7 @@ test('reader site builder supports custom host and subpath deployments', t => {
   const base = 'https://watchpaw.store/context-wrapped';
   buildSite({ baseUrl: base, outDir: dir });
   const files = readdirSync(dir,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
-  assert.equal(files.length, 17);
+  assert.equal(files.length, 21);
   assert.ok(files.some(d => d.name === 'pricing.js'));
   assert.ok(files.some(d => d.name === 'persona.js'));
   assert.ok(files.some(d => d.name === 'xray.js'));

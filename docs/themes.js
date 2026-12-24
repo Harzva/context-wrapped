@@ -32,6 +32,12 @@
       violet:'#775289', orchid:'#ae4123', aqua:'#3f549a', pale:'#393142', line:'#c8b9ab', dim:'#d9c9bb', dim2:'#e2d8cc',
       ring:['#c35735','#bd603f','#c67f52','#995e80','#7863ad','#566fbc','#334885'],
       swatch:['#d56b43','#5166a2','#f1c8ad'], page:['#9d3d23','#4b5fa6','#775289'], draw:drawBgN
+    },
+    {
+      id:'toybox', alias:'o', name:'漫游手账', bg:'#faf7f0', ink:'#171926', muted:'#42475e', quiet:'#656c85',
+      violet:'#6d5ce7', orchid:'#f05e9a', aqua:'#2b95d6', pale:'#242942', line:'#e4ddd0', dim:'#ece5d8', dim2:'#f3eee4',
+      ring:['#ffd859','#ffaa4c','#ff6b81','#c56cf0','#6d5ce7','#3d5afe','#1e2b85'],
+      swatch:['#2338a8','#ff7aa2','#ffd859'], page:['#2338a8','#e8528a','#6d5ce7'], draw:drawBgO
     }
   ].map(Object.freeze);
   const find = key => list.find(t=>t.id===key || t.name===key || (t.alias && t.alias===key));
@@ -69,7 +75,7 @@
     }
     ctx.restore();
   }
-  globalThis.WrappedThemes = Object.freeze({list:Object.freeze(list),find,get,paint});
+  globalThis.WrappedThemes = Object.freeze({list:Object.freeze(list),find,get,paint,paintToyboxNight});
 
   function seeded(idx) {
     var x = Math.sin(idx * 12.9898 + 78.233) * 43758.5453;
@@ -277,4 +283,177 @@
       ctx.fillStyle = i % 2 === 0 ? 'rgba(23, 43, 36, 0.03)' : 'rgba(180, 130, 100, 0.035)';
       ctx.fillRect(fx, fy, 2, 1.5);
     }
-  }})();
+  }
+
+  function drawSparkle(ctx, x, y, r, color, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.quadraticCurveTo(x + r * 0.14, y - r * 0.14, x + r, y);
+    ctx.quadraticCurveTo(x + r * 0.14, y + r * 0.14, x, y + r);
+    ctx.quadraticCurveTo(x - r * 0.14, y + r * 0.14, x - r, y);
+    ctx.quadraticCurveTo(x - r * 0.14, y - r * 0.14, x, y - r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCornerTicks(ctx, w, h, color) {
+    var minDim = Math.min(w, h);
+    var m = Math.max(14, Math.round(minDim * 0.032));
+    var arm = Math.max(9, Math.round(minDim * 0.018));
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.2, minDim * 0.0018);
+    ctx.lineCap = 'square';
+    ctx.beginPath();
+    // Top-left
+    ctx.moveTo(m, m + arm); ctx.lineTo(m, m); ctx.lineTo(m + arm, m);
+    // Top-right
+    ctx.moveTo(w - m - arm, m); ctx.lineTo(w - m, m); ctx.lineTo(w - m, m + arm);
+    // Bottom-left
+    ctx.moveTo(m, h - m - arm); ctx.lineTo(m, h - m); ctx.lineTo(m + arm, h - m);
+    // Bottom-right
+    ctx.moveTo(w - m - arm, h - m); ctx.lineTo(w - m, h - m); ctx.lineTo(w - m, h - m - arm);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBgO(ctx, w, h, t, slideIdx, ptr, reduced, energy) {
+    var sec = Number(t) || 0;
+    var ch = Number(slideIdx) || 0;
+    var e = Number(energy) || 0;
+    var minDim = Math.min(w, h);
+
+    // Crisp cream editorial paper base
+    ctx.fillStyle = '#faf7f0';
+    ctx.fillRect(0, 0, w, h);
+
+    var px = ptr ? (ptr.x - 0.5) * 14 : 0;
+    var py = ptr ? (ptr.y - 0.5) * 10 : 0;
+
+    // Ultra-soft warm editorial corner washes keeping paper center crisp
+    var warmWash = ctx.createRadialGradient(w * 0.88 + px, h * 0.12 + py, 10, w * 0.88, h * 0.12, Math.max(w, h) * 0.45);
+    warmWash.addColorStop(0, 'rgba(255, 216, 89, 0.09)');
+    warmWash.addColorStop(1, 'rgba(250, 247, 240, 0)');
+    ctx.fillStyle = warmWash;
+    ctx.fillRect(0, 0, w, h);
+
+    var coolWash = ctx.createRadialGradient(w * 0.12 - px, h * 0.88 - py, 10, w * 0.12, h * 0.88, Math.max(w, h) * 0.42);
+    coolWash.addColorStop(0, 'rgba(109, 92, 231, 0.055)');
+    coolWash.addColorStop(1, 'rgba(250, 247, 240, 0)');
+    ctx.fillStyle = coolWash;
+    ctx.fillRect(0, 0, w, h);
+
+    // Delicate notebook dot grid (#e0d8c8)
+    var step = Math.max(20, Math.min(34, Math.round(minDim / 26)));
+    var cols = Math.max(1, Math.floor((w - step) / step));
+    var rows = Math.max(1, Math.floor((h - step) / step));
+    var ox = (w - cols * step) * 0.5;
+    var oy = (h - rows * step) * 0.5;
+    var dotR = Math.max(1.05, step * 0.048);
+
+    ctx.fillStyle = '#e0d8c8';
+    ctx.beginPath();
+    for (var gy = 0; gy <= rows; gy++) {
+      var dy = oy + gy * step;
+      for (var gx = 0; gx <= cols; gx++) {
+        var dx = ox + gx * step;
+        ctx.moveTo(dx + dotR, dy);
+        ctx.arc(dx, dy, dotR, 0, Math.PI * 2);
+      }
+    }
+    ctx.fill();
+
+    // Subtle cobalt editorial corner registration ticks
+    drawCornerTicks(ctx, w, h, 'rgba(35, 56, 168, 0.26)');
+
+    // Tiny pastel sparkle accents tucked near margins (gentle shift when motion enabled)
+    var sparkles = [
+      { x: 0.075, y: 0.14, r: 0.011, col: '#ffd859', phase: 0.2 },
+      { x: 0.925, y: 0.19, r: 0.012, col: '#ff7aa2', phase: 1.5 },
+      { x: 0.905, y: 0.82, r: 0.010, col: '#6d5ce7', phase: 2.7 },
+      { x: 0.085, y: 0.85, r: 0.011, col: '#2b95d6', phase: 3.9 },
+      { x: 0.86, y: 0.075, r: 0.008, col: '#2338a8', phase: 4.8 },
+      { x: 0.14, y: 0.08, r: 0.008, col: '#ffaa4c', phase: 5.6 }
+    ];
+    for (var s = 0; s < sparkles.length; s++) {
+      var sp = sparkles[s];
+      var driftX = reduced ? 0 : Math.sin(sec * 0.7 + sp.phase + ch * 0.6) * 3.5;
+      var driftY = reduced ? 0 : Math.cos(sec * 0.55 + sp.phase) * 3.0;
+      var pulse = reduced ? 0.62 : (0.42 + 0.34 * (0.5 + 0.5 * Math.sin(sec * 1.4 + sp.phase)) + e * 0.14);
+      var sr = Math.max(4.5, minDim * sp.r) * (1 + (reduced ? 0 : e * 0.12));
+      drawSparkle(ctx, w * sp.x + driftX + px * 0.25, h * sp.y + driftY + py * 0.25, sr, sp.col, Math.min(0.88, pulse));
+    }
+  }
+
+  function paintToyboxNight(ctx, w, h, seconds, chapter, energy, reduced) {
+    var sec = Number(seconds) || 0;
+    var ch = Number(chapter) || 0;
+    var e = Number(energy) || 0;
+    var isReduced = Boolean(reduced);
+    var minDim = Math.min(w, h);
+
+    ctx.save();
+    // Pure cobalt starry night vertical gradient (#18267f -> #2940c4)
+    var sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#18267f');
+    sky.addColorStop(0.55, '#2133a3');
+    sky.addColorStop(1, '#2940c4');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle upper-left violet nebula depth
+    var aura = ctx.createRadialGradient(w * 0.22, h * 0.18, 12, w * 0.22, h * 0.18, Math.max(w, h) * 0.52);
+    aura.addColorStop(0, 'rgba(109, 92, 231, 0.22)');
+    aura.addColorStop(1, 'rgba(24, 38, 127, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft pastel horizon glow preserving high contrast for light typography
+    var horizon = ctx.createRadialGradient(w * 0.5, h * 0.86, 16, w * 0.5, h * 0.86, Math.max(w, h) * (0.58 + e * 0.06));
+    horizon.addColorStop(0, 'rgba(255, 176, 148, ' + (0.20 + e * 0.06).toFixed(2) + ')');
+    horizon.addColorStop(0.45, 'rgba(240, 94, 154, 0.10)');
+    horizon.addColorStop(1, 'rgba(41, 64, 196, 0)');
+    ctx.fillStyle = horizon;
+    ctx.fillRect(0, 0, w, h);
+
+    // Twinkling pastel starfield
+    var starColors = ['#fff7d6', '#ffd859', '#ffbad4', '#b8dcff'];
+    for (var s = 0; s < 52; s++) {
+      var sx = seeded(s + 611) * w;
+      var sy = seeded(s + 719) * h * 0.82;
+      var sr = (0.75 + seeded(s + 823) * 1.45) * Math.max(0.95, minDim / 720);
+      var tw = isReduced ? 0.68 : (0.32 + 0.64 * (0.5 + 0.5 * Math.sin(sec * 1.7 + s * 1.07 + ch * 0.8)));
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.92, tw);
+      ctx.fillStyle = starColors[s % starColors.length];
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Crisp 4-point pastel accent sparkles in upper night sky
+    var heroStars = [
+      { x: 0.12, y: 0.12, r: 0.011, col: '#ffd859', p: 0.4 },
+      { x: 0.88, y: 0.15, r: 0.012, col: '#fff7d6', p: 1.6 },
+      { x: 0.80, y: 0.07, r: 0.008, col: '#ffbad4', p: 2.5 },
+      { x: 0.20, y: 0.28, r: 0.009, col: '#b8dcff', p: 3.4 },
+      { x: 0.91, y: 0.34, r: 0.008, col: '#ffd859', p: 4.3 },
+      { x: 0.09, y: 0.42, r: 0.008, col: '#ffbad4', p: 5.2 }
+    ];
+    for (var k = 0; k < heroStars.length; k++) {
+      var hs = heroStars[k];
+      var ha = isReduced ? 0.72 : (0.44 + 0.44 * (0.5 + 0.5 * Math.sin(sec * 1.5 + hs.p + ch * 0.5)));
+      var hrad = Math.max(4, minDim * hs.r) * (1 + (isReduced ? 0 : e * 0.14));
+      drawSparkle(ctx, w * hs.x, h * hs.y, hrad, hs.col, Math.min(0.92, ha));
+    }
+
+    // Subtle cream editorial corner registration ticks
+    drawCornerTicks(ctx, w, h, 'rgba(250, 247, 240, 0.20)');
+    ctx.restore();
+  }
+})();

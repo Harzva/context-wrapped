@@ -81,8 +81,8 @@ test('cloud packing is deterministic, bounded, and collision-free',()=>{
   }
 });
 
-test('five skins keep the same words at the same baselines through beats and cuts',()=>{
-  assert.deepEqual(WrappedThemes.list.map(t=>t.id),['aurora','dusk','swiss','celadon','paper']);
+test('six skins keep the same words at the same baselines through beats and cuts',()=>{
+  assert.deepEqual(WrappedThemes.list.map(t=>t.id),['aurora','dusk','swiss','celadon','paper','toybox']);
   assert.equal(WrappedThemes.find('m').name,'东方青绿');
   assert.equal(WrappedThemes.find('invalid'),undefined);
   globalThis.ringTraces=()=>()=>{};

@@ -1,6 +1,6 @@
 # Context Wrapped · 你和 AI 的一年
 
-今年你最常让 AI 做什么？那几场聊了很久的对话，占了多少输入？用零依赖本机命令自动汇总 15+ 种本地 AI 智能体会话，生成可以离线打开的互动年报、只读分享页与配乐竖屏短片。
+今年你最常让 AI 做什么？那几场聊了很久的对话，占了多少输入？用零依赖本机命令自动汇总 15+ 种本地 AI 智能体会话，生成可以离线打开的互动年报、只读分享页与配乐竖屏短片——现支持 **6 套年报皮肤**，包含全新 **15 幕插画年报「漫游手账（toybox）」**、**12 姿态原创太空猫「小续」** 与 **100% 本机实算可核验称号**。
 
 **[看在线示例（主站）](https://harzva.online/context-wrapped/)**　·　**[镜像站](https://watchpaw.store/context-wrapped/)**　·　[Harzva 的个人分享](https://harzva.online/context-wrapped/share/harzva/)　·　[交给自己的智能体](SKILL.md)　·　[下载离线工具](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html)
 
@@ -8,11 +8,23 @@
 
 ## 先看几幕
 
-[看心智词云](https://harzva.online/context-wrapped/share/harzva/?theme=dusk&scene=cloud)　·　[看八维画像](https://harzva.online/context-wrapped/share/harzva/?theme=celadon&scene=radar)　·　[看长对话占比](https://harzva.online/context-wrapped/share/harzva/?theme=paper&scene=depth)
+[看漫游手账 15 幕](https://harzva.online/context-wrapped/share/harzva/?theme=toybox)　·　[看心智词云](https://harzva.online/context-wrapped/share/harzva/?theme=dusk&scene=cloud)　·　[看八维画像](https://harzva.online/context-wrapped/share/harzva/?theme=celadon&scene=radar)　·　[看长对话占比](https://harzva.online/context-wrapped/share/harzva/?theme=paper&scene=depth)
 
-[![极光年轮、暮色云海、瑞士撞色、东方青绿、纸艺 Bento，从同一份真实年报选取五幕](images/scenes.png)](https://harzva.online/context-wrapped/share/harzva/?theme=dusk&scene=cloud)
+[![极光年轮、暮色云海、瑞士撞色、东方青绿、纸艺 Bento、漫游手账，同一份真实年报的六套皮肤代表幕](images/scenes.png)](https://harzva.online/context-wrapped/share/harzva/?theme=toybox)
 
-点「播放年报」进入竖屏阅读。打开「目录」跳到任意一幕，用方向键或左右滑动翻页。每幕里的标题、数字和词云固定在原位，年轮、星轨、唱片和图表随节奏变化。公开年报的「复制链接」能把朋友带到当前皮肤和章节。网页按需绘制，无需载入视频。
+点「播放年报」进入竖屏阅读。打开「目录」跳到任意一幕，用方向键或左右滑动翻页。每幕里的标题、数字和词云固定在原位，年轮、星轨、唱片、外圈 365 天频谱和手账插画随节奏变化。公开年报的「复制链接」能把朋友带到当前皮肤和章节。网页按需绘制，无需载入视频。
+
+## 漫游手账（`toybox`）· 15 幕插画年报与太空猫「小续」
+
+`v2.3.0` 新增第六套皮肤 **`漫游手账`（`--theme toybox`，快捷别名 `o`）**，用米白点阵手账纸与钴蓝星夜交替编排一整年的 AI 协作足迹：
+
+- **15 幕手账插画叙事**：涵盖封面月度柱与方印、花海山坡工程版图、毛绒圆顶星期节奏、像素高楼单日峰值、12 个月圆角热力图、心智词云与流向穿透、八维协作雷达、24 小时昼夜作息钟、对话深度积木塔与累计字数、纸胶带招牌口头禅、意图与主题双轨分布、多智能体星际舰队、锯齿算力账本（Token 用量与 Prompt Cache 命中率）、写给明年的便签小纸条，以及像素大字专属年份封底（完整版最多 15 幕约 64 秒，`--short` 精简版 6 幕约 26 秒；缺少记录的章节自动略过）。
+- **12 姿态原创太空猫「小续」**：纯 Canvas 2D 本地矢量绘制的光泽盲盒质感吉祥物（站桩、浇花、托云、楼顶看星、探头、欢呼、放大镜寻词、画板创作、困倦夜航、捧书深读、扩音喊话、工具箱就位），零外部图片请求，开启系统减少动态效果时保持安静清晰的静态构图。
+- **可核验本机实算称号（零虚构全站排名）**：`连击之王`、`深夜常客`、`周末最勤`、`项目种植户`、`长谈拍档`、`火力全开` 等徽章与 `独一档`、`连击王`、`种树王`、`夜航员`、`周末派`、`常驻派`、`起步中` 方印全部由本机记录确定性算出，每枚称号均附上精确计算依据（如 `最长连续 52 天`、`23–05 点占 22%`、`单日峰值 419 次，为日均 4.3 倍`），绝不编造“超过 99% 用户”等虚构全站百分比排行。
+
+![漫游手账（toybox）核心与扩展插画幕一览](images/toybox-showcase.png)
+
+![原创太空猫「小续」12 种手账姿态一览](images/mascot-poses.png)
 
 ## 在哪里做什么
 
@@ -25,7 +37,7 @@
 
 ## 本机使用
 
-### 1. 零依赖命令行（推荐，v2.2.0）
+### 1. 零依赖命令行（推荐，v2.3.0）
 
 需要 **Node.js 22 或更新版本**（使用内置 `node:sqlite`，零第三方 npm 依赖）。导出视频另需本机已安装支持 H.264 与 AAC 的 Chrome、Chromium 或 Microsoft Edge。
 
@@ -33,9 +45,9 @@
 # 第 0 步：先探测本机已安装的 15+ 智能体会话来源（不读取聊天正文）
 npx --yes @zehuahao/context-wrapped --list-sources
 
-# 第 1 步：自动扫描全部已发现来源，生成汇总 JSON、互动年报、只读分享页与竖屏 MP4
+# 第 1 步：自动扫描全部已发现来源，用「漫游手账」皮肤生成汇总 JSON、互动年报、只读分享页与竖屏 MP4
 mkdir -p reports
-npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --theme aurora \
+npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --theme toybox \
   --stats reports/summary.json --out reports/year.html \
   --share reports/read-only.html --video reports/year.mp4
 ```
@@ -44,7 +56,7 @@ npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --theme aurora \
 
 ```sh
 npx --yes @zehuahao/context-wrapped --scan-local --sources codex,claude,kimi \
-  --year 2026 --out reports/year.html "./chatgpt-export/conversations.json"
+  --year 2026 --theme aurora --out reports/year.html "./chatgpt-export/conversations.json"
 ```
 
 **源码回退（可离线运行）**：如已有仓库或需纯离线环境，克隆后无需 `npm install` 直接运行：
@@ -52,14 +64,14 @@ npx --yes @zehuahao/context-wrapped --scan-local --sources codex,claude,kimi \
 ```sh
 git clone https://github.com/Harzva/context-wrapped.git
 cd context-wrapped
-node bin/wrapped.mjs --scan-local --year 2026 --out reports/year.html
+node bin/wrapped.mjs --scan-local --year 2026 --theme toybox --out reports/year.html
 ```
 
 只想用公开示例试跑效果：
 
 ```sh
-npx --yes @zehuahao/context-wrapped --example --theme dusk --out reports/example.html --video reports/example.mp4
-npx --yes @zehuahao/context-wrapped --example --theme paper --short --video reports/short.mp4
+npx --yes @zehuahao/context-wrapped --example --theme toybox --out reports/toybox.html --video reports/toybox.mp4
+npx --yes @zehuahao/context-wrapped --example --theme toybox --short --video reports/short.mp4
 ```
 
 ### 2. 交给自己的智能体
@@ -73,7 +85,7 @@ npx --yes @zehuahao/context-wrapped --example --theme paper --short --video repo
 ```sh
 npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --stats reports/summary.json
 # 智能体根据 summary.json 写好 reports/notes.json 后
-npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --name 小林 \
+npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --theme toybox --name 小林 \
   --notes reports/notes.json --out reports/my-year.html \
   --share reports/read-only.html --video reports/my-year.mp4
 ```
@@ -83,8 +95,8 @@ npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --name 小林 \
 下载 [context-wrapped.html](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html) 用桌面 Chrome 打开（可先断网），点击「生成我的年报」或拖放日志目录即可生成。
 
 - **保存年报 HTML**：生成自包含只读单文件，接收者无需安装程序。工具默认仅自动脱敏密钥与凭据，保留脱敏后的工程短名与 LiteLLM 估值以便完整查看词条穿透与工程版图；导出前可在页面内「分享页公开项」随时取消勾选「公开工程名称与产出明细」、「公开模型与 LiteLLM 估值」或「公开词条穿透追踪」，预览即导出结果。
-- **一键导出视频**：生成 9∶16 竖屏短片（完整版最多 13 幕约 55 秒，勾选「精简版」最多 6 幕约 26 秒），默认附带原创电子配乐《Afterglow》，可取消「配背景音乐」。
-- **预览海报与音频**：支持保存 PNG 海报；年轮与音乐均可独立开关，可通过 `?music=0` 默认静音；开启系统减少动态效果时年轮默认暂停。
+- **一键导出视频**：生成 9∶16 竖屏短片（`漫游手账` 完整版最多 15 幕约 64 秒，其余五套皮肤最多 13 幕约 55 秒；勾选「精简版」最多 6 幕约 26 秒），默认附带原创电子配乐《Afterglow》，可取消「配背景音乐」。
+- **预览海报与音频**：支持任意皮肤与章节保存 PNG 海报；年轮、外圈 365 天频谱与音乐均可独立开关，可通过 `?music=0` 默认静音；开启系统减少动态效果时动态背景默认暂停。
 
 ### CLI 参数一览
 
@@ -95,14 +107,14 @@ npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --name 小林 \
 | `--sources <csv>` | 搭配 `--scan-local` 或 `--list-sources` 按逗号过滤来源（支持 13 类 runtime ID、具体 source ID 及常见别名） |
 | `--home <dir>` | 覆盖本机探测的家目录根路径（搭配 `--scan-local` / `--list-sources`） |
 | `--year <YYYY>` | 指定统计年份；省略时默认取最近有记录的一年 |
-| `--out <file.html>` | 输出可离线打开、调节公开项与导出视频的本机互动年报 |
+| `--out <file.html>` | 输出可离线打开、切换 6 套皮肤、调节公开项与导出视频的本机互动年报 |
 | `--stats <file.json>` | 输出单年汇总统计 JSON，供人工核对或交给智能体分析 |
 | `--share <file.html>` | 输出自包含只读分享页，不含导入器、其他年份或视频，不会自动联网发布 |
 | `--name <昵称>`、`--notes <file.json>` | 选填。公开署名与 1–5 段纯文字解读 |
 | `--hide-projects` | 选填。显式隐藏具体工程名（默认已包含脱敏后的工程短名；`--include-projects` 作为向后兼容空操作保留，与本项互斥） |
 | `--hide-cost` | 选填。隐藏模型 LiteLLM 美元/人民币参考估值列 |
 | `--video <file.mp4>`、`--silent` | 用本机浏览器导出竖屏 MP4；追加 `--silent` 制作无声版 |
-| `--theme <id>` | 选择皮肤：`aurora`（极光年轮，默认）、`dusk`（暮色云海）、`swiss`（瑞士撞色）、`celadon`（东方青绿）、`paper`（纸艺 Bento） |
+| `--theme <id>` | 选择皮肤：`aurora`（极光年轮，默认）、`dusk`（暮色云海）、`swiss`（瑞士撞色）、`celadon`（东方青绿）、`paper`（纸艺 Bento）、`toybox`（漫游手账，15 幕插画年报与太空猫「小续」） |
 | `--short` | 精简短片模式（最多 6 幕），年报正文与统计数据完整保留 |
 | `--offline --out <tool.html>` | 从源码打包独立离线 HTML 工具（仅含公开示例，不读取个人对话） |
 | `--example` | 用 Harzva 公开的汇总数据试跑，不能与个人来源混用 |
@@ -134,9 +146,10 @@ npx --yes @zehuahao/context-wrapped --scan-local --year 2026 --name 小林 \
 
 - **时间与去重**：按设备当地时间分年；过滤可识别的工具回执、任务通知与代理委派，按同源会话、消息标识与短窗指纹去重。无记录的日期记为零，不代表停用。
 - **深度与词云**：会话深度分为 `1`、`2–5`、`6–20`、`21+` 轮；词云剔除链接、行内代码与引用，单条消息对同一词最多投一次票，重复长模板只计一次。频次不代表能力评分。
+- **本机实算称号与方印**：星期节奏按自然日（周一至周日）聚合；所有徽章与年度方印均直接对应本机连续天数、深夜占比、周末占比、工程数、单场最长轮数或单日峰值倍数，写明真实计算依据，不含任何虚构全站百分比排名。
 - **词条穿透追踪（Word X-Ray）**：点击常用词、口头禅、词云或排行词条，穿透查看该词主要流经哪些智能体、调用了哪些模型、落在哪些工程或方向上。
-- **工程版图与产出（Projects & Deliverables）**：汇总活跃工程数、线上网站、桌面/移动应用与 CLI/仓库，支持按形态筛选和交互式星座图。默认仅脱敏密钥与凭据，保留脱敏后的工程短名；如需隐藏，可在界面取消勾选或传 `--hide-projects`。
-- **模型与 LiteLLM 估值**：归类全部可识别模型与家族，区分缓存读写与精确拆分口径，按公开 LiteLLM 参考单价给出透明的美元/人民币估值；可用 `--hide-cost` 或界面复选框关闭。
+- **工程版图与产出（Projects & Deliverables）**：汇总活跃工程数、线上网站、桌面/移动应用与 CLI/仓库，支持按形态筛选和交互式 Bento/星座视图。默认仅脱敏密钥与凭据，保留脱敏后的工程短名；如需隐藏，可在界面取消勾选或传 `--hide-projects`。
+- **模型、缓存命中率与 LiteLLM 估值**：归类可识别模型与家族，统计 Prompt Cache 命中率与缓存节省额度，按公开 LiteLLM 参考单价给出透明的美元/人民币估值（缺失单价的模型留白不虚构）；可用 `--hide-cost` 或界面复选框关闭。
 
 ## 分享与隐私保证
 
@@ -159,8 +172,8 @@ npm run build:site
 node bin/wrapped.mjs --offline --out context-wrapped.html
 ```
 
-`local/` 为本机生成器与 `local/collectors/` 多智能体收集器源码，`bin/` 为命令行与站点打包入口，`docs/` 仅包含公开静态展示页。代码采用 MIT 许可。
+`local/` 为本机生成器与 `local/collectors/` 多智能体收集器源码，`bin/` 为命令行与站点打包入口，`docs/` 仅包含公开静态展示页与 6 套皮肤渲染引擎（含 `badges.js`、`toybox-mascot.js`、`toybox-scenes.js`、`toybox-extra-scenes.js`）。代码采用 MIT 许可。
 
-本机运行引导与统计口径说明参考了 [else human bench](https://elsewhere.news/zh/bench)。配色、年轮、配乐和视频渲染独立实现。
+本机运行引导与统计口径说明参考了 [else human bench](https://elsewhere.news/zh/bench)。配色、年轮、漫游手账插画、太空猫「小续」、配乐和视频渲染独立实现。
 
-**English** · Local-first AI year in review across 15+ coding agents and chat tools with zero npm dependencies (`Node.js >= 22`). Run `npx --yes @zehuahao/context-wrapped --list-sources` then `--scan-local` to generate a standalone interactive HTML report, aggregate JSON, read-only share page, and a 9:16 portrait MP4 with optional original music — completely on your own device. Live static demos: [harzva.online](https://harzva.online/context-wrapped/) · [watchpaw.store](https://watchpaw.store/context-wrapped/). The interface is in Chinese.
+**English** · Local-first AI year in review (`v2.3.0`) across 15+ coding agents and chat tools with zero npm dependencies (`Node.js >= 22`). Run `npx --yes @zehuahao/context-wrapped --list-sources` then `--scan-local --theme toybox` to generate a standalone interactive HTML report (6 themes including the 15-scene illustrated **Toybox** journal, 12-pose Canvas2D space-cat mascot, and verifiable local-only badges with zero fake percentiles), aggregate JSON, read-only share page, and a 9:16 portrait MP4 with optional original music — completely on your own device. Live static demos: [harzva.online](https://harzva.online/context-wrapped/) · [watchpaw.store](https://watchpaw.store/context-wrapped/). The interface is in Chinese.

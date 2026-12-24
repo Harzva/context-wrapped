@@ -2,10 +2,14 @@
 (() => {
   'use strict';
   const report = globalThis.WrappedExample;
-  const requested = WrappedThemes.find(new URLSearchParams(location.search).get('theme'));
+  const params = new URLSearchParams(location.search);
+  const hashRaw = (location.hash || '').slice(1);
+  const hashParams = hashRaw.includes('=') ? new URLSearchParams(hashRaw) : null;
+  const requested = globalThis.WrappedViewer?.requestedTheme?.() ||
+    WrappedThemes.find(params.get('theme') || hashParams?.get('theme'));
   if (requested) report.theme = requested.id;
   window.renderReport(report,!!report.archive,[report.year]);
-  const start=new URLSearchParams(location.search).get('scene');
+  const start = params.get('scene') || hashParams?.get('scene');
   if (start && WrappedChapters.plan(report).scenes.includes(start)) WrappedViewer.open(start);
   const link = (() => {
     if (!document.querySelector('[data-copy=link]')) return '';
