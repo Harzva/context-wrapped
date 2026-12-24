@@ -1,4 +1,4 @@
-// Glossy 3D-lit vinyl blind-box space-cat mascot ("小续") for Context Wrapped.
+// Glossy 3D-lit vinyl blind-box space-cat mascot ("Harzva") for Context Wrapped.
 // Pure zero-dependency Canvas2D module. Zero external images or network calls.
 (() => {
   'use strict';

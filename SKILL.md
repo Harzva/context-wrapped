@@ -43,7 +43,7 @@ npx --yes @zehuahao/context-wrapped --list-sources --json
 把探测结果展示给用户，仅补问缺少的授权范围：
 - **目标年份**：默认取最近有记录的一年。
 - **来源范围**：默认扫描全部已探测到的本机来源；若用户只需子集，用 `--sources <csv>` 过滤；若还需并入 ChatGPT 导出的 `conversations.json` 或 ContextStudio 的 `month-YYYY-MM.js`，将文件或目录作为位置参数追加在命令末尾（每个路径单独加引号，不要把同一来源的原始日志和二次归档混在一起）。
-- **皮肤偏好、输出目录与署名**：确认新输出目录与偏好的 `--theme`（如想要 15 幕插画手账与太空猫「小续」可选 `toybox`，默认 `aurora`）；用户未要求公开署名时省略 `--name`。若数据位于非默认家目录，可传 `--home <dir>`。
+- **皮肤偏好、输出目录与署名**：确认新输出目录与偏好的 `--theme`（如想要 15 幕插画手账与太空猫「Harzva」可选 `toybox`，默认 `aurora`）；用户未要求公开署名时省略 `--name`。若数据位于非默认家目录，可传 `--home <dir>`。
 
 `--sources <csv>` 接受逗号分隔的规范 ID 或别名（不认识的标识会被拒绝）：
 - **Runtime ID（13 类）**：`codex`、`claude`、`kimi`、`gemini`、`workbuddy`、`codebuddy`、`pi`、`grok`、`agy`、`opencode`、`zcode`、`hermes`、`botstudio`
@@ -107,7 +107,7 @@ npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
   - `swiss`：瑞士撞色
   - `celadon`：东方青绿
   - `paper`：纸艺 Bento
-  - `toybox`：漫游手账（别名 `o`，15 幕米白点阵纸与钴蓝星夜交替插画年报、12 姿态太空猫「小续」及本机实算称号方印）
+  - `toybox`：漫游手账（别名 `o`，15 幕米白点阵纸与钴蓝星夜交替插画年报、12 姿态太空猫「Harzva」及本机实算称号方印）
 - 精简版短片可加 `--short`（最多 6 幕约 26 秒；完整版 `toybox` 最多 15 幕约 64 秒，其余五套皮肤最多 13 幕约 55 秒，每幕 128 帧 @ 30fps）。
 - 若用户希望匿名化工程名或隐藏估值，追加 `--hide-projects` 或 `--hide-cost`。
 
