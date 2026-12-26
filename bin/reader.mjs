@@ -23,7 +23,7 @@ const sections = source.slice(source.indexOf('<section class="report page-width"
   .replace(/[ \t]+$/gm,'').trimEnd();
 
 const markup = {icon,brand,music,art,sections};
-const common = ['pricing.js','persona.js','themes.js','badges.js','toybox-mascot.js','toybox-scenes.js','toybox-extra-scenes.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','style.css'];
+const common = ['pricing.js','persona.js','themes.js','badges.js','toybox-mascot.js','toybox-scenes.js','toybox-extra-scenes.js','language-race.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','style.css'];
 const staticFiles = ['.nojekyll','example.js',...common,'reader.js'];
 
 export function reader(report=null, landing=false, baseUrl) {

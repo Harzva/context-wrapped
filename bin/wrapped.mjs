@@ -13,6 +13,7 @@ import '../docs/badges.js';
 import '../docs/toybox-mascot.js';
 import '../docs/toybox-scenes.js';
 import '../docs/toybox-extra-scenes.js';
+import '../docs/language-race.js';
 import '../docs/chapters.js';
 import '../local/download.js';
 

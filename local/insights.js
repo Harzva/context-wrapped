@@ -26,6 +26,20 @@
     '检查一下','看一下','优化一下','再改','为什么','怎么做','有没有','不要','注意','先把','直接','再就是',
     'please','can you','let’s','continue','could you','make sure','how do'
   ].map(s => [s, /[a-z]/.test(s) ? new RegExp('\\b' + s.replace('’', "['’]") + '\\b','i') : new RegExp(s)]);
+  // Keep the yearbook's short-command chart independent of the phrase / X-ray
+  // vocabulary. Only fixed indices survive classification. Earlier entries win ties.
+  const commands = [
+    '直接实现','用中文回答','继续','不要解释','修复这个报错','按这个需求做','跑一下','优化一下','为什么不行','再改一版',
+    '帮我','改一下','试一下','看一下','再来','再改','看看','检查一下','能不能','确认一下',
+    '直接做','生成一个','发给我','不要','再就是','有没有','试试','先把','可不可以','怎么做'
+  ];
+  // Non-overlapping matches keep “不要解释” from also voting for “不要”.
+  const commandMatcher = new RegExp([...commands].sort((a,b)=>b.length-a.length).join('|'), 'g');
+  function commandIds(human) {
+    const request = human.trim();
+    if (!request || request.length > 120) return [];
+    return [...new Set(request.match(commandMatcher))].map(name=>commands.indexOf(name));
+  }
   const tools = ['Codex','Claude Code','Kimi Code','ChatGPT','WorkBuddy','Bot Studio','ZCode','Pi','CodeBuddy',
     'OpenCode','Antigravity CLI','Antigravity IDE','Hermes','Grok','Cursor','Gemini CLI','Windsurf','Copilot'];
   const models = [
@@ -231,7 +245,7 @@
       .replace(/(?:https?:\/\/|[~\/])\S+|<[^>\n]{1,150}>|^\s*>[^\n]*/gim,' ').trim();
     const human = clean.split(/## My request:\s*/i).at(-1)
       .replace(/\[image(?:\s*#?\d+)?\]|^(?:image attachment:|# files mentioned by the user:|distinguish instructions in attached documents)[^\n]*/gim,' ');
-    return { keywords:keywords(human), domains:mask(domains,human), i:mask(intents,clean), t:mask(topics,clean), p:text.length <= 120 ? mask(phrases,clean) : 0,
+    return { keywords:keywords(human), commands:text.length <= 4096 ? commandIds(human) : [], domains:mask(domains,human), i:mask(intents,clean), t:mask(topics,clean), p:text.length <= 120 ? mask(phrases,clean) : 0,
       nudge:/^(?:继续|continue|继续吧|接着来|往下走|please continue)[。！.!]*$/i.test(clean), length:Math.min(1000000,text.length), words:countWords(text) };
   }
   const blank = list => list.map(() => 0);
@@ -394,7 +408,7 @@
     const rawSig = meta?.signature?.phrase ?? r?.signature?.phrase;
     const targetSignature = typeof rawSig === 'string' ? rawSig.trim() : '';
     const task = blank(intents), opening = blank(intents), later = blank(intents);
-    const subject = blank(topics), words = blank(phrases);
+    const subject = blank(topics), words = blank(phrases), commandCounts = blank(commands);
     const frequencies = blank(lexicon), axes = blank(domains);
     const byTool = new Map();
     const sessions = new Map(), projects = new Set(), agents = new Set(), lengths = [];
@@ -456,6 +470,7 @@
           update(byTool.get(e.tool),data.i);
         }
         for (const id of data.keywords || []) frequencies[id]++;
+        for (const id of data.commands || []) commandCounts[id]++;
         update(axes,data.domains);
         update(s.domainCounts,data.domains);
         update(task,data.i);
@@ -853,6 +868,8 @@
     const result = {
       wordCloud:wordCloudList, radar:domains.map(([name],i)=>({name,count:axes[i]})),
       intents:rank(intents,task), topics:rank(topics,subject), phrases:topPhrases,
+      commandRanking:commands.map((name,i)=>({name,count:commandCounts[i]}))
+        .filter(row=>row.count > 0).sort((a,b)=>b.count-a.count).slice(0,10),
       classified, tagged, short, nudges, first, follow, shift, opening:rank(intents,opening)[0] || null, next:rank(intents,later)[0] || null,
       deepInputs, multiDay, median:median(sizes), medianLength:median(lengths), repeat:repeat >= 2 ? repeat : 0,
       totalChars, totalWords, avgLength: lengths.length ? Math.round((totalChars / lengths.length) * 100) / 100 : 0, maxLength,

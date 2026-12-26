@@ -6,7 +6,7 @@ const home = 'https://harzva.online/context-wrapped/';
 const repo = 'https://github.com/Harzva/context-wrapped';
 const escape = value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cta = '<button class="button-primary" type="button" data-copy="agent">复制给我的智能体 <span aria-hidden="true">↗</span></button>';
-const instruction = '请按 '+repo+' 的 SKILL.md 在本机生成我的 AI 协作年报。优先用零依赖命令 npx @zehuahao/context-wrapped：先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。';
+const instruction = '请按 '+repo+' 的 SKILL.md 在本机生成我的 AI 协作年报。从 GitHub 下载源码后在仓库目录中使用 node bin/wrapped.mjs。先运行 --list-sources 列出本机检测到的 15+ 智能体会话并和我确认年份，再用 --scan-local 离线统计。原始记录只交给本机程序，不读取或转发原文。依据汇总数据分析我的习惯、变化和能改进的地方，给出具体证据。交付 HTML 年报、汇总 JSON、只读分享页和带音乐的竖屏 MP4。不要上传记录、年报或视频，也不要覆盖已有文件。';
 
 function reader(assets, report, landing, nonce, baseUrl = home) {
   const {icon,brand,music,art,sections} = assets;
@@ -27,7 +27,9 @@ function reader(assets, report, landing, nonce, baseUrl = home) {
     '光是这句话，我就说了 54 次。<br>今年我和 AI 聊了 2,190 场，最长那次聊了 206 轮。' :
     '在 '+report.days.toLocaleString('zh-CN')+' 个活跃日里，我和 AI 聊了 '+report.sessions.toLocaleString('zh-CN')+' 场，发出 '+report.total.toLocaleString('zh-CN')+' 条消息。';
   const asset = name => assets[name];
-  const scripts = ['pricing.js','persona.js','themes.js','badges.js','toybox-mascot.js','toybox-scenes.js','toybox-extra-scenes.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js'];
+  // Older ContextStudio bridges pass a fixed kit without the language comparison.
+  const scripts = ['pricing.js','persona.js','themes.js','badges.js','toybox-mascot.js','toybox-scenes.js','toybox-extra-scenes.js','language-race.js','chapters.js','xray.js','story.js','exhibit.js','score.js','player.js','viewer.js','reader.js']
+    .filter(f => hosted || f !== 'language-race.js' || assets[f]);
   const inline = s=>'\x3cscript nonce="'+nonce+'">'+s.replace(/<\/script/gi,'<\\/script')+ '\x3c/script>';
   const scriptTags = hosted ? ['example.js',...scripts].map(f=>'\x3cscript src="'+prefix+f+'">\x3c/script>').join('\n  ') :
     inline('globalThis.WrappedExample = '+JSON.stringify(report).replaceAll('<','\\u003c')+';')+'\n'+scripts.map(f=>inline(asset(f))).join('\n');

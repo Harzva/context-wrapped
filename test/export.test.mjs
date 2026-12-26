@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {runInNewContext} from 'node:vm';
-import {buildSite,reader} from '../bin/reader.mjs';
+import {buildSite,reader,viewerKit} from '../bin/reader.mjs';
 import '../docs/pricing.js';
 import '../docs/persona.js';
 import '../docs/xray.js';
@@ -17,7 +17,7 @@ test('the hosted site is reproducible and has no local generator or video assets
   const root = new URL('../docs/',import.meta.url);
   const files=readdirSync(root,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
   assert.deepEqual(files.map(d=>d.name).sort(),[
-    '.nojekyll','badges.js','chapters.js','example.js','exhibit.js','index.html','index.html','persona.js','player.js',
+    '.nojekyll','badges.js','chapters.js','example.js','exhibit.js','index.html','index.html','language-race.js','persona.js','player.js',
     'preview.jpg','pricing.js','reader.js','score.js','story.js','style.css','themes.js','toybox-extra-scenes.js','toybox-mascot.js','toybox-scenes.js','viewer.js','xray.js'
   ].sort());
   for (const [path,landing] of [['index.html',true],['share/harzva/index.html',false]]) {
@@ -28,6 +28,7 @@ test('the hosted site is reproducible and has no local generator or video assets
     assert.match(code,/pricing\.js/);
     assert.match(code,/persona\.js/);
     assert.match(code,/xray\.js/);
+    assert.match(code,/language-race\.js"><\/script>\s*<script src="(?:\.\.\/\.\.\/|\.\/)chapters\.js"/);
     assert.match(code,/id="cache-band"/);
     assert.match(code,/id="cache-hit-val"/);
     assert.match(code,/id="cache-savings"/);
@@ -50,13 +51,34 @@ test('the hosted site is reproducible and has no local generator or video assets
   }
 });
 
+test('single-file readers embed the language comparison and tolerate older display kits', () => {
+  const source = name => readFileSync(new URL('../docs/' + name, import.meta.url), 'utf8');
+  const module = source('language-race.js').replace(/<\/script/gi, '<\\/script');
+  const page = reader(globalThis.WrappedExample);
+  assert.ok(page.includes(module));
+  assert.doesNotMatch(page, /<script\b[^>]*\bsrc=/i);
+  const local = readFileSync(new URL('../local/index.html', import.meta.url), 'utf8');
+  const legacy = {...viewerKit(), 'style.css': source('style.css')};
+  const display = [...local.matchAll(/<script src="\.\.\/docs\/([^"]+)">/g)].map(m => m[1]);
+  assert.ok(display.includes('language-race.js'));
+  assert.ok(display.indexOf('language-race.js') < display.indexOf('chapters.js'));
+  for (const file of display) {
+    if (file !== 'example.js' && file !== 'language-race.js') legacy[file] = source(file);
+  }
+  const fallback = globalThis.WrappedShare.reader(legacy, globalThis.WrappedExample, false, 'test');
+  assert.ok(!fallback.includes(module));
+  assert.ok(fallback.includes('globalThis.WrappedExample = '));
+  assert.match(fallback, /id="watch-year"/);
+});
+
 test('reader site builder supports custom host and subpath deployments', t => {
   const dir = mkdtempSync(join(tmpdir(),'wrapped-site-'));
   t.after(() => rmSync(dir,{recursive:true,force:true}));
   const base = 'https://watchpaw.store/context-wrapped';
   buildSite({ baseUrl: base, outDir: dir });
   const files = readdirSync(dir,{recursive:true,withFileTypes:true}).filter(d=>d.isFile());
-  assert.equal(files.length, 21);
+  assert.equal(files.length, 22);
+  assert.ok(files.some(d => d.name === 'language-race.js'));
   assert.ok(files.some(d => d.name === 'pricing.js'));
   assert.ok(files.some(d => d.name === 'persona.js'));
   assert.ok(files.some(d => d.name === 'xray.js'));

@@ -3244,6 +3244,7 @@
     const personaData = persona(r);
     advice(r, personaData);
     privacy(personaData);
+    globalThis.WrappedLanguages?.mount(r);
   }
 
   const sigInit = get('signature');

@@ -1,6 +1,6 @@
 ---
 name: context-wrapped
-description: 在本机零依赖自动发现并统计 15+ 种本地 AI 智能体（Codex 含多账号与归档、Claude Code、Kimi Code、Gemini CLI、WorkBuddy、CodeBuddy、Antigravity IDE/CLI、OpenCode、ZCode、Bot Studio/OpenBot、Pi、Hermes、Grok）及手动导出的 ChatGPT / ContextStudio 会话记录，生成离线 HTML 年报（支持极光年轮、漫游手账 15 幕插画与本机实算称号等 6 套皮肤）、汇总 JSON、个性化解读、只读分享页与可选配乐的竖屏 MP4。适用于年度复盘、个人使用习惯分析与本机导出。
+description: 在本机零依赖自动发现并统计 15+ 种本地 AI 智能体（Codex 含多账号与归档、Claude Code、Kimi Code、Gemini CLI、WorkBuddy、CodeBuddy、Antigravity IDE/CLI、OpenCode、ZCode、Bot Studio/OpenBot、Pi、Hermes、Grok）及手动导出的 ChatGPT / ContextStudio 会话记录，生成离线 HTML 年报（支持极光年轮、漫游手账 16 幕插画与本机实算称号等 6 套皮肤）、汇总 JSON、个性化解读、只读分享页与可选配乐的竖屏 MP4。适用于年度复盘、个人使用习惯分析与本机导出。
 ---
 
 # 在用户的设备上制作 Context Wrapped
@@ -9,17 +9,18 @@ description: 在本机零依赖自动发现并统计 15+ 种本地 AI 智能体�
 
 ## 两种零依赖入口
 
-1. **快捷方式（推荐）**：直接通过 `npx` 运行，无需 `git clone`，零外部 npm 依赖，兼容常规 npm 镜像源：
-   ```sh
-   npx --yes @zehuahao/context-wrapped --list-sources
-   ```
-2. **源码回退（完全离线可用）**：若无法访问 npm 或已有源码仓库，克隆后直接用 Node 运行（同样零依赖，无需 `npm install`）：
-   ```sh
-   git clone https://github.com/Harzva/context-wrapped.git
-   cd context-wrapped
-   node bin/wrapped.mjs --list-sources
-   ```
-   下文命令均以 `npx --yes @zehuahao/context-wrapped` 示范；采用源码方式时，直接替换为 `node bin/wrapped.mjs` 即可。
+1. [下载离线工具](https://github.com/Harzva/context-wrapped/releases/latest/download/context-wrapped.html)，在本地浏览器导入记录并查看年报。
+2. 自动发现本机智能体时，在源码根目录运行下文命令，无需安装依赖。已有源码时可跳过克隆。
+
+```sh
+git clone https://github.com/Harzva/context-wrapped.git
+cd context-wrapped
+node bin/wrapped.mjs --list-sources
+```
+
+### 编程语言榜
+
+新版自动将 2018 梗图示意热度与报告年份的短指令榜并排展示。读取 `insights.commandRanking` 即可核验右侧，不要为个人填入示例数值。每条短输入的同一词最多投一票。无匹配或仅有元数据时说明缺口。六套皮肤的完整版均支持该章节。精简短片保留原选段，网页正文仍显示双榜。署名由 `--name` 传入，未指定时使用「你」。
 
 ## 隐私模型与范围守则
 
@@ -33,9 +34,9 @@ description: 在本机零依赖自动发现并统计 15+ 种本地 AI 智能体�
 在扫描正文前，先运行 `--list-sources` 探测本机已安装的 15+ 种 AI 智能体（只检查目录与状态，不读取聊天正文）：
 
 ```sh
-npx --yes @zehuahao/context-wrapped --list-sources
+node bin/wrapped.mjs --list-sources
 # 若需机器可读结果（输出 { sources, summary: { total, available, missing } }）
-npx --yes @zehuahao/context-wrapped --list-sources --json
+node bin/wrapped.mjs --list-sources --json
 ```
 
 自动发现覆盖：Codex（默认目录、托管多账号及归档）、Claude Code、Kimi Code、Gemini CLI、WorkBuddy、CodeBuddy、Antigravity IDE 与 CLI、OpenCode、ZCode、Bot Studio / OpenBot、Pi、Hermes、Grok。
@@ -43,7 +44,7 @@ npx --yes @zehuahao/context-wrapped --list-sources --json
 把探测结果展示给用户，仅补问缺少的授权范围：
 - **目标年份**：默认取最近有记录的一年。
 - **来源范围**：默认扫描全部已探测到的本机来源；若用户只需子集，用 `--sources <csv>` 过滤；若还需并入 ChatGPT 导出的 `conversations.json` 或 ContextStudio 的 `month-YYYY-MM.js`，将文件或目录作为位置参数追加在命令末尾（每个路径单独加引号，不要把同一来源的原始日志和二次归档混在一起）。
-- **皮肤偏好、输出目录与署名**：确认新输出目录与偏好的 `--theme`（如想要 15 幕插画手账与太空猫「Harzva」可选 `toybox`，默认 `aurora`）；用户未要求公开署名时省略 `--name`。若数据位于非默认家目录，可传 `--home <dir>`。
+- **皮肤偏好、输出目录与署名**：确认新输出目录与偏好的 `--theme`（如想要 16 幕插画手账与太空猫「Harzva」可选 `toybox`，默认 `aurora`）；用户未要求公开署名时省略 `--name`。若数据位于非默认家目录，可传 `--home <dir>`。
 
 `--sources <csv>` 接受逗号分隔的规范 ID 或别名（不认识的标识会被拒绝）：
 - **Runtime ID（13 类）**：`codex`、`claude`、`kimi`、`gemini`、`workbuddy`、`codebuddy`、`pi`、`grok`、`agy`、`opencode`、`zcode`、`hermes`、`botstudio`
@@ -56,14 +57,14 @@ npx --yes @zehuahao/context-wrapped --list-sources --json
 YEAR=2026
 OUT="./reports/$YEAR"
 mkdir -p "$OUT"
-npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
+node bin/wrapped.mjs --scan-local --year "$YEAR" \
   --stats "$OUT/summary.json"
 ```
 
 如需合并 ChatGPT 导出或筛选来源，可追加位置参数或 `--sources`：
 
 ```sh
-npx --yes @zehuahao/context-wrapped --scan-local --sources codex,claude,kimi \
+node bin/wrapped.mjs --scan-local --sources codex,claude,kimi \
   --year "$YEAR" --stats "$OUT/summary.json" "./chatgpt-export/conversations.json"
 ```
 
@@ -93,7 +94,7 @@ npx --yes @zehuahao/context-wrapped --scan-local --sources codex,claude,kimi \
 ## 第 3 步：在本机交付年报、分享页与竖屏 MP4
 
 ```sh
-npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
+node bin/wrapped.mjs --scan-local --year "$YEAR" \
   --theme toybox --notes "$OUT/notes.json" \
   --out "$OUT/year.html" --share "$OUT/read-only.html" \
   --video "$OUT/year.mp4"
@@ -107,8 +108,8 @@ npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
   - `swiss`：瑞士撞色
   - `celadon`：东方青绿
   - `paper`：纸艺 Bento
-  - `toybox`：漫游手账（别名 `o`，15 幕米白点阵纸与钴蓝星夜交替插画年报、12 姿态太空猫「Harzva」及本机实算称号方印）
-- 精简版短片可加 `--short`（最多 6 幕约 26 秒；完整版 `toybox` 最多 15 幕约 64 秒，其余五套皮肤最多 13 幕约 55 秒，每幕 128 帧 @ 30fps）。
+  - `toybox`：漫游手账（别名 `o`，16 幕米白点阵纸与钴蓝星夜交替插画年报、12 姿态太空猫「Harzva」及本机实算称号方印）
+- 精简版短片可加 `--short`（最多 6 幕约 26 秒；完整版 `toybox` 最多 16 幕约 68 秒，其余五套皮肤最多 14 幕约 60 秒，每幕 128 帧 @ 30fps）。
 - 若用户希望匿名化工程名或隐藏估值，追加 `--hide-projects` 或 `--hide-cost`。
 
 ## 实机运行提示与排错
@@ -116,7 +117,7 @@ npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
 - **系统盘空间紧张时设置 `TMPDIR`**：导出 `--video` 会在临时目录创建一次性浏览器配置和视频缓冲。若本机系统盘剩余空间较小，务必将 `TMPDIR` 指向空间充足的目录或外置磁盘：
   ```sh
   mkdir -p "$OUT/tmp"
-  TMPDIR="$OUT/tmp" npx --yes @zehuahao/context-wrapped --scan-local --year "$YEAR" \
+  TMPDIR="$OUT/tmp" node bin/wrapped.mjs --scan-local --year "$YEAR" \
     --theme toybox --notes "$OUT/notes.json" \
     --out "$OUT/year.html" --share "$OUT/read-only.html" --video "$OUT/year.mp4"
   ```

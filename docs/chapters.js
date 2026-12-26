@@ -457,8 +457,14 @@
         ? ['cover','phrase',cloud?'cloud':enabled.intent?'intent':enabled.tools?'tools':'months','calendar','depth','finale'].filter(k=>enabled[k])
         : Object.keys(titles).filter(k=>enabled[k]);
     }
+    // Keep the existing spoken-phrase scene when it has its own evidence.
+    if (!report.short && globalThis.WrappedLanguages?.ranking(report).length) {
+      const at = scenes.findIndex(key => ['phrase','intent','tools','advice','finale','close'].includes(key));
+      scenes.splice(at < 0 ? scenes.length - 1 : at, 0, 'languages');
+    }
     const frames = scenes.length*FRAMES;
     const labels = scenes.map(k=>{
+      if (k==='languages') return '编程语言榜';
       if (isToybox && TOYBOX_TITLES[k]) return TOYBOX_TITLES[k];
       return k==='phrase' && !view.signature && view.nudgeCount<3 && !view.topPhrase ? '对话的开头' : titles[k];
     });
@@ -1383,6 +1389,11 @@
       const sceneName = timeline.scenes[index];
       ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
       ctx.globalAlpha=1;
+      if (sceneName === 'languages') {
+        const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        globalThis.WrappedLanguages.draw(ctx,report,progress,reduced);
+        return {frame,scene:index,progress,duration:timeline.duration};
+      }
       if (C.id === 'toybox' && globalThis.WrappedToyboxScenes?.isHandled?.(sceneName)) {
         const reduced = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const handled = globalThis.WrappedToyboxScenes.render(ctx, sceneName, view, {
